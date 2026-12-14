@@ -36,8 +36,9 @@ const CARGOS = {
   COMERCIAL: { cargo: 'Analista', perfil: 'GERENTE' },
   ANALISTACOMERCIAL: { cargo: 'Analista', perfil: 'GERENTE' },
   REPRESENTANTE: { cargo: 'Representante', perfil: 'VENDEDOR' },
+  KEYACCOUNT: { cargo: 'Gerente', perfil: 'GERENTE' },
 };
-const LIMITES = { nome: 120, nome_contato: 150, equipe_vendas: 120, grupo_superior: 120, uf_regiao: 120, telefone: 60, email: 160, codigo: 30 };
+const LIMITES = { nome: 120, nome_contato: 150, equipe_vendas: 120, grupo_superior: 120, uf_regiao: 120, telefone: 255, email: 160, codigo: 30 };
 const CAMPOS = ['nome', 'nome_contato', 'email', 'perfil', 'cargo', 'equipe_vendas', 'grupo_superior', 'uf_regiao', 'telefone'];
 const ROTULO = {
   nome: 'Nome', nome_contato: 'Gerente/Representante', email: 'E-mail', perfil: 'Perfil', cargo: 'Cargo', equipe_vendas: 'Equipe',
@@ -111,11 +112,15 @@ async function analisar(conn, body) {
     for (const c of OBRIGATORIAS) if (!r[c]) erros.push(c === 'codigo' ? 'CÓD. vazio.' : 'CARGO vazio.');
     const codigo = texto(r.codigo).toUpperCase();
     const cargoInfo = r.cargo ? CARGOS[chave(r.cargo)] : null;
-    if (r.cargo && !cargoInfo) erros.push(`CARGO "${r.cargo}" não reconhecido (use Gerente, Analista ou Representante).`);
+    if (r.cargo && !cargoInfo) erros.push(`CARGO "${r.cargo}" não reconhecido (use Gerente, Analista, Key Account ou Representante).`);
     const nome = texto(r.nome) || texto(r.nome_contato);
     if (!nome) erros.push('Informe NOME REPRESENTAÇÃO ou GERENTE/REPRESENTANTE.');
-    const email = texto(r.email).toLowerCase() || null;
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) erros.push(`E-mail inválido: ${r.email}.`);
+    // Célula com vários e-mails ("a@x.com; b@y.com"): o primeiro válido vira o e-mail do usuário.
+    const emailValido = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+    const listaEmails = texto(r.email).toLowerCase().split(/[;,\s/]+/).filter(Boolean);
+    let email = listaEmails.find(emailValido) ?? null;
+    if (listaEmails.length && !email) avisos.push(`E-mail inválido (${r.email}): importado sem e-mail.`);
+    if (listaEmails.length > 1 && email) avisos.push(`Vários e-mails na célula: usado ${email}; os demais (${listaEmails.filter((e) => e !== email).join(', ')}) não foram gravados.`);
     const dados = {
       nome, nome_contato: texto(r.nome_contato) || null, email, cargo: cargoInfo?.cargo ?? null, perfil: cargoInfo?.perfil ?? null,
       equipe_vendas: texto(r.equipe_vendas) || null, grupo_superior: texto(r.grupo_superior) || null,
@@ -131,10 +136,15 @@ async function analisar(conn, body) {
     const existente = codigo ? porCodigo.get(chave(codigo)) : null;
     if (email) {
       const dono = usuarios.find((u) => texto(u.email).toLowerCase() === email && (!existente || u.id !== existente.id));
-      if (dono) erros.push(`E-mail ${email} já é de outro usuário (${dono.nome}).`);
+      // O e-mail é único por usuário. Caixa compartilhada (mesmo e-mail em várias linhas): fica com o primeiro e os demais entram sem e-mail.
       const naPlanilha = resultado.find((x) => x.dados?.email === email && !x.erros.length);
-      if (naPlanilha) erros.push(`E-mail ${email} repetido (linha ${naPlanilha.linha}).`);
+      if (dono || naPlanilha) {
+        avisos.push(dono ? `E-mail ${email} já é de ${dono.nome}: importado sem e-mail.` : `E-mail ${email} já usado na linha ${naPlanilha.linha}: importado sem e-mail.`);
+        email = null;
+      }
     }
+    // Sem e-mail utilizável na linha: um usuário já cadastrado mantém o e-mail que tem.
+    dados.email = email ?? (existente ? existente.email ?? null : null);
     if (existente?.perfil === 'ADMIN' && dados.perfil) {
       avisos.push('Usuário Admin: o perfil não é alterado pela planilha.');
       dados.perfil = 'ADMIN';

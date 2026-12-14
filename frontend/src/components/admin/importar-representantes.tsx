@@ -110,24 +110,26 @@ export function ImportarRepresentantes({ onClose }: { onClose: () => void }) {
             <div className="max-h-[50vh] overflow-auto rounded-md border border-border">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 bg-muted">
-                  <tr><th className={th}>Linha</th><th className={th}>Cód.</th><th className={th}>Nome / login</th><th className={th}>Cargo</th><th className={th}>Ação</th><th className={th}>Detalhes</th></tr>
+                  <tr><th className={th}>Linha</th><th className={th}>Cód.</th><th className={th}>Nome / login</th><th className={th}>Cargo</th><th className={th}>Ação</th></tr>
                 </thead>
                 <tbody>
                   {linhas.map((l) => (
                     <tr key={l.linha} className="border-t border-border align-top">
                       <td className={`${td} text-xs text-muted-foreground`}>{l.linha}</td>
                       <td className={`${td} font-mono text-xs`}>{l.codigo || "—"}</td>
-                      <td className={td}><div>{l.nome || "—"}</div>{l.login && <div className="text-xs text-muted-foreground">{l.login}</div>}</td>
+                      <td className={td}>
+                        <div>{l.nome || "—"}</div>{l.login && <div className="text-xs text-muted-foreground">{l.login}</div>}
+                        <div className="mt-1 space-y-0.5 text-xs">
+                          {l.erros.map((e) => <div key={e} className="text-rose-700">✕ {e}</div>)}
+                          {l.mudancas.length > 0 && <div className="text-muted-foreground">Muda: {l.mudancas.join(", ")}</div>}
+                          {l.avisos.map((a) => <div key={a} className="text-amber-700">! {a}</div>)}
+                        </div>
+                      </td>
                       <td className={`${td} text-xs`}>{l.cargo ?? "—"}</td>
                       <td className={td}><span className={`rounded-full px-2 py-0.5 text-xs ${ACAO[l.acao].cor}`}>{ACAO[l.acao].texto}</span></td>
-                      <td className={`${td} text-xs`}>
-                        {l.erros.map((e) => <div key={e} className="text-rose-700">{e}</div>)}
-                        {l.mudancas.length > 0 && <div className="text-muted-foreground">Muda: {l.mudancas.join(", ")}</div>}
-                        {l.avisos.map((a) => <div key={a} className="text-amber-700">{a}</div>)}
-                      </td>
                     </tr>
                   ))}
-                  {linhas.length === 0 && <tr><td className={`${td} text-center text-muted-foreground`} colSpan={6}>Nenhuma linha neste filtro.</td></tr>}
+                  {linhas.length === 0 && <tr><td className={`${td} text-center text-muted-foreground`} colSpan={5}>Nenhuma linha neste filtro.</td></tr>}
                 </tbody>
               </table>
             </div>

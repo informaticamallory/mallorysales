@@ -181,11 +181,11 @@ function UsuarioModal({ form, setForm, comerciais, perfis, areas, salvando, erro
               {PERFIS.map((p) => <option key={p.valor} value={p.valor}>{p.rotulo}</option>)}
             </select>
           )}</label>
-        <label className="block"><span className={rotulo}>Responsável (Gerente/Analista)</span>
-          <select className={campo} disabled={!comResponsavel} value={comResponsavel ? form.gerenteId ?? "" : ""} onChange={(e) => set({ gerenteId: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">{comResponsavel ? "Sem responsável" : "Não se aplica ao Admin"}</option>
-            {comerciais.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
-          </select></label>
+        <div className="block sm:col-span-2"><span className={rotulo}>Responsável (Gerente/Analista)</span>
+          {comResponsavel
+            ? <SeletorResponsavel comerciais={comerciais} areaIds={form.areaIds ?? []} valor={form.gerenteId ?? null} onChange={(id) => set({ gerenteId: id })} />
+            : <p className="text-xs text-muted-foreground">Não se aplica ao Admin.</p>}
+        </div>
         <label className="block"><span className={rotulo}>Código do representante (SAP)</span>
           <input className={campo} value={form.codigoRepresentanteSap ?? ""} onChange={(e) => set({ codigoRepresentanteSap: e.target.value })} /></label>
         <label className="block"><span className={rotulo}>Referência LANDIX</span>
@@ -220,5 +220,59 @@ function UsuarioModal({ form, setForm, comerciais, perfis, areas, salvando, erro
         <button type="submit" hidden />
       </form>
     </Modal>
+  );
+}
+
+// Busca por nome, código, cargo ou equipe. Quem divide uma área com o usuário aparece primeiro, como sugestão.
+function SeletorResponsavel({ comerciais, areaIds, valor, onChange }: {
+  comerciais: Usuario[]; areaIds: number[]; valor: number | null; onChange: (id: number | null) => void;
+}) {
+  const [busca, setBusca] = useState("");
+  const [aberto, setAberto] = useState(false);
+  const atual = comerciais.find((g) => g.id === valor) ?? null;
+  const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const daArea = (g: Usuario) => (g.areaIds ?? []).some((a) => areaIds.includes(a));
+  const lista = useMemo(() => {
+    const termo = normal(busca.trim());
+    return comerciais
+      .filter((g) => !termo || normal([g.nome, g.nomeContato, g.codigoRepresentanteSap, g.cargo, g.equipeVendas, g.login].filter(Boolean).join(" ")).includes(termo))
+      .sort((a, b) => Number(daArea(b)) - Number(daArea(a)) || a.nome.localeCompare(b.nome));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [comerciais, busca, areaIds]);
+  const descricao = (g: Usuario) => [g.cargo, g.codigoRepresentanteSap, g.equipeVendas].filter(Boolean).join(" · ");
+
+  if (atual && !aberto) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium">{atual.nomeContato || atual.nome}</div>
+          <div className="truncate text-xs text-muted-foreground">{descricao(atual) || atual.nome}</div>
+        </div>
+        <div className="flex shrink-0 gap-1">
+          <Botao onClick={() => setAberto(true)}>Trocar</Botao>
+          <Botao onClick={() => onChange(null)}>Remover</Botao>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-xl border border-border">
+      <input className={`${campo} rounded-b-none border-0 border-b`} autoFocus={aberto} placeholder={`Buscar entre ${comerciais.length} gerente(s)/analista(s): nome, código, equipe...`}
+        value={busca} onChange={(e) => setBusca(e.target.value)} />
+      <div className="max-h-48 overflow-auto p-1">
+        {lista.length === 0 && <p className="px-2 py-3 text-xs text-muted-foreground">{comerciais.length ? "Ninguém encontrado." : "Nenhum Gerente ou Analista ativo cadastrado."}</p>}
+        {lista.map((g) => (
+          <button type="button" key={g.id} onClick={() => { onChange(g.id); setAberto(false); setBusca(""); }}
+            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-muted ${g.id === valor ? "bg-primary-50" : ""}`}>
+            <span className="min-w-0">
+              <span className="block truncate text-sm">{g.nomeContato || g.nome}</span>
+              <span className="block truncate text-xs text-muted-foreground">{descricao(g) || g.nome}</span>
+            </span>
+            {daArea(g) && areaIds.length > 0 && <span className="shrink-0 rounded-full bg-primary-100 px-2 py-0.5 text-[11px] text-primary-700">mesma área</span>}
+          </button>
+        ))}
+      </div>
+      {aberto && <div className="border-t border-border p-1 text-right"><Botao onClick={() => { setAberto(false); setBusca(""); }}>Cancelar</Botao></div>}
+    </div>
   );
 }

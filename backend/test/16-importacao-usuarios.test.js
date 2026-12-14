@@ -122,6 +122,27 @@ describe('Importação de representantes', () => {
     assert.equal(c.data.resumo.sem_mudanca, 3);
   });
 
+  test('vários e-mails na célula, caixa compartilhada e Key Account entram (com aviso), sem erro', async () => {
+    const linhas = [
+      ['', 'Rep Multi', 'NE', 'M01', 'Norte', 'Mia', 'Representante', 'PA', '(91) 1111-1111 / (91) 2222-2222 / (91) 3333-3333 / (91) 4444-4444 / (91) 5555-5555', 'mia@homolog.local; mia2@homolog.local'],
+      ['', 'Rep Comp 1', 'NE', 'M02', 'Norte', 'Caio', 'Representante', 'PA', '', 'caixa@homolog.local'],
+      ['', 'Rep Comp 2', 'NE', 'M03', 'Norte', 'Duda', 'Representante', 'PA', '', 'caixa@homolog.local'],
+      ['', 'Key Norte', 'NE', 'M04', 'Norte', 'Kaká', 'KEY ACCOUNT', 'PA', '', ''],
+    ];
+    const r = await req('POST', '/api/users/importar?modo=previa', 'adm', corpo(xlsxComSharedStrings([CAB, ...linhas])));
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.resumo.erro, 0, JSON.stringify(r.data.linhas.map((l) => l.erros)));
+    const por = (c) => r.data.linhas.find((l) => l.codigo === c);
+    assert.match(por('M01').avisos.join(' '), /usado mia@homolog\.local/);
+    assert.match(por('M03').avisos.join(' '), /já usado na linha/);
+    assert.equal(por('M04').cargo, 'Gerente');
+    const ap = await req('POST', '/api/users/importar?modo=aplicar', 'adm', corpo(xlsxComSharedStrings([CAB, ...linhas])));
+    assert.equal(ap.status, 200, JSON.stringify(ap.data));
+    const gravados = await sql("SELECT codigo_representante_sap c, email, telefone FROM usuarios WHERE codigo_representante_sap IN ('M01','M02','M03') ORDER BY c");
+    assert.deepEqual(gravados.map((g) => g.email), ['mia@homolog.local', 'caixa@homolog.local', null]);
+    assert.ok(gravados[0].telefone.length > 60);
+  });
+
   test('planilha sem as colunas do modelo é recusada com mensagem clara', async () => {
     const r = await req('POST', '/api/users/importar?modo=previa', 'adm', corpo(Buffer.from('a;b\n1;2'), 'x.csv'));
     assert.equal(r.status, 400);
