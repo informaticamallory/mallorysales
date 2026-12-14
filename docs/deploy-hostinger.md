@@ -83,3 +83,13 @@ Gere o pacote de novo (passo 1) e reenvie o arquivo no app. As migrações novas
 - Para **produção** (SAP, fila sempre ativa, anexos seguros), o caminho indicado é um **VPS**. O mesmo pacote roda lá, com PM2 e Nginx.
 
 Referências: [Node.js Hosting Overview](https://docs.hostinger.com/node.js/overview), [Build Settings](https://docs.hostinger.com/node.js/build-settings), [Como adicionar um app Node.js](https://www.hostinger.com/support/how-to-deploy-a-nodejs-website-in-hostinger/), [Variáveis de ambiente](https://www.hostinger.com/support/how-to-add-environment-variables-during-node-js-application-deployment/).
+
+## Easypanel (VPS da Hostinger): o caminho em uso
+
+O Easypanel roda o app num container Docker. O processo não é desligado quando fica ocioso e os anexos ficam num volume. A imagem é montada pelo `Dockerfile` na raiz do repositório, que compila as telas e prepara a API na mesma imagem.
+
+- **Fonte:** GitHub, branch principal. **Caminho de build: `/`** (a raiz do repositório, não `/backend`). Tipo de build: Dockerfile.
+- **Domínio:** `vendas.malloryapp.com.br` apontando para a **porta 3333** do container, com HTTPS ligado.
+- **Montagem (volume):** caminho no container `/app/dados`. É onde ficam os anexos e a pasta do SAP.
+- **Variáveis:** as da tabela acima, mais `MIGRAR_AO_INICIAR=sim`, `EMAIL_DESTINOS_PERMITIDOS=...` e `SAP_RETORNO_INTERVALO_SEG=0`. `DB_HOST` é o nome interno do serviço MySQL, e `DB_USER`, `DB_PASSWORD` e `DB_NAME` vêm da aba de credenciais do serviço MySQL.
+- **Atenção:** o Easypanel repassa as variáveis como `--build-arg` e elas aparecem no **log de build**. O Dockerfile não usa essas variáveis na imagem, mas quem tem acesso ao painel consegue ler os logs.
