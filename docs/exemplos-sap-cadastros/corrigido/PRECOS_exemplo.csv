@@ -1,0 +1,4 @@
+tabela;produto;preco;desconto_max_pct;ativo
+HML-T01;HML-P01;125,50;10;S
+HML-T01;HML-P02;1.234,00;5;S
+HML-T01;HML-P03;19,90;0;S

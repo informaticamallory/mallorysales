@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+*.env.local
+database/backups/
+sap-files/order-pdfs/
+*.log
+~$*
+sap-files/cadastros/
+arquivos/

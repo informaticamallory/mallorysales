@@ -1,0 +1,603 @@
+// Etapa 1 — cadastros exclusivos do Admin: Produtos (+ NCM), Preços, NCM/IPI por vigência e
+// alíquotas de CBS/IBS. Toda gravação exige perfil ADMIN (conferido no servidor) e fica registrada
+// em cadastro_eventos com o estado anterior e o novo.
+//
+// Comercial e Representante não usam estas rotas: consultam produtos e preços aplicáveis ao cliente
+// pela Entrada de Pedidos (/api/comercial/opcoes-pedido), que já respeita a carteira.
+import { getPool, withTransaction } from '../db/pool.js';
+import { badRequest, conflict, notFound } from '../utils/http.js';
+import { dataValida, hojeOperacao } from '../utils/datas.js';
+import { exigirAdmin } from './acesso.js';
+
+const texto = (v) => (v == null ? '' : String(v).trim());
+const textoOuNull = (v) => texto(v) || null;
+
+function idPositivo(v, nome = 'Registro') {
+  const id = Number(v);
+  if (!Number.isInteger(id) || id <= 0) throw notFound(`${nome} não encontrado.`);
+  return id;
+}
+
+function booleano(v, padrao) {
+  if (v === undefined) return padrao;
+  return v === true || v === 1 || v === '1' || v === 'true';
+}
+
+function numero(v, nome, { min = 0, max = Infinity, casas = 2, obrigatorio = true } = {}) {
+  if (v === undefined || v === null || v === '') {
+    if (obrigatorio) throw badRequest(`Informe ${nome}.`);
+    return null;
+  }
+  const n = Number(String(v).replace(',', '.'));
+  if (!Number.isFinite(n)) throw badRequest(`Valor inválido para ${nome}.`);
+  if (n < min || n > max) throw badRequest(`Valor fora do permitido para ${nome}: use de ${min.toLocaleString('pt-BR')} a ${max.toLocaleString('pt-BR')}.`);
+  const fator = 10 ** casas;
+  if (Math.round(n * fator) / fator !== n) throw badRequest(`Use no máximo ${casas} casas decimais para ${nome}.`);
+  return n;
+}
+
+function data(v, nome, { obrigatorio = true } = {}) {
+  if (v === undefined || v === null || v === '') {
+    if (obrigatorio) throw badRequest(`Informe ${nome}.`);
+    return null;
+  }
+  if (!dataValida(v)) throw badRequest(`Data inválida para ${nome} (use AAAA-MM-DD).`);
+  return String(v);
+}
+
+const dataBr = (d) => (d ? d.split('-').reverse().join('/') : 'sem fim');
+
+export async function registrarEvento(conn, usuario, entidade, entidadeId, acao, antes, depois) {
+  await conn.query(
+    'INSERT INTO cadastro_eventos (entidade, entidade_id, acao, antes, depois, usuario_id) VALUES (?, ?, ?, ?, ?, ?)',
+    [entidade, String(entidadeId), acao, antes ? JSON.stringify(antes) : null, depois ? JSON.stringify(depois) : null, usuario?.id ?? null],
+  );
+}
+
+export async function historicoCadastro(usuario, entidade, entidadeId) {
+  exigirAdmin(usuario);
+  const [rows] = await getPool().query(
+    `SELECT e.id, e.acao, e.antes, e.depois, e.criado_em, u.nome AS usuario_nome
+       FROM cadastro_eventos e LEFT JOIN usuarios u ON u.id = e.usuario_id
+      WHERE e.entidade = ? AND e.entidade_id = ? ORDER BY e.id DESC LIMIT 200`,
+    [entidade, String(entidadeId)],
+  );
+  return { eventos: rows };
+}
+
+// ── NCM ──────────────────────────────────────────────────────────────────
+
+export function normalizarNcm(v, { obrigatorio = true } = {}) {
+  const digitos = texto(v).replace(/\D/g, '');
+  if (!digitos) {
+    if (obrigatorio) throw badRequest('Informe o NCM.');
+    return null;
+  }
+  if (digitos.length !== 8) throw badRequest('NCM deve ter 8 dígitos.');
+  return digitos;
+}
+
+async function ncmExistente(conn, codigo, { travar = false } = {}) {
+  const [[row]] = await conn.query(`SELECT * FROM ncm WHERE codigo = ?${travar ? ' FOR UPDATE' : ''}`, [codigo]);
+  if (!row) throw notFound('NCM não encontrado.');
+  return row;
+}
+
+export async function listarNcm(usuario, searchParams) {
+  exigirAdmin(usuario);
+  const hoje = hojeOperacao();
+  const busca = texto(searchParams.get('busca'));
+  const params = [hoje, hoje];
+  let filtro = '';
+  if (busca) {
+    filtro = 'WHERE n.codigo LIKE ? OR n.descricao LIKE ?';
+    params.push(`${busca.replace(/\D/g, '') || busca}%`, `%${busca}%`);
+  }
+  const [rows] = await getPool().query(
+    `SELECT n.codigo, n.descricao, n.ativo,
+            (SELECT COUNT(*) FROM produtos p WHERE p.ncm_codigo = n.codigo) AS produtos,
+            (SELECT v.aliquota FROM ncm_ipi_vigencias v
+              WHERE v.ncm_codigo = n.codigo AND v.vigencia_inicio <= ? AND (v.vigencia_fim IS NULL OR v.vigencia_fim >= ?)
+              ORDER BY v.vigencia_inicio DESC LIMIT 1) AS ipi_vigente
+       FROM ncm n ${filtro} ORDER BY n.codigo LIMIT 1000`,
+    params,
+  );
+  return { ncm: rows.map((r) => ({ ...r, ativo: Boolean(r.ativo), ipi_vigente: r.ipi_vigente == null ? null : Number(r.ipi_vigente) })) };
+}
+
+export async function salvarNcm(usuario, codigoUrl, body) {
+  exigirAdmin(usuario);
+  const descricao = texto(body.descricao);
+  if (!descricao) throw badRequest('Informe a descrição do NCM.');
+  if (descricao.length > 255) throw badRequest('Descrição do NCM com no máximo 255 caracteres.');
+  return withTransaction(async (conn) => {
+    if (codigoUrl == null) {
+      const codigo = normalizarNcm(body.codigo);
+      const [[existe]] = await conn.query('SELECT codigo FROM ncm WHERE codigo = ? FOR UPDATE', [codigo]);
+      if (existe) throw conflict(`O NCM ${codigo} já está cadastrado.`);
+      const novo = { codigo, descricao, ativo: booleano(body.ativo, true) ? 1 : 0 };
+      await conn.query('INSERT INTO ncm (codigo, descricao, ativo) VALUES (?, ?, ?)', [novo.codigo, novo.descricao, novo.ativo]);
+      await registrarEvento(conn, usuario, 'ncm', codigo, 'CRIADO', null, novo);
+      return { ncm: { ...novo, ativo: Boolean(novo.ativo) } };
+    }
+    const codigo = normalizarNcm(codigoUrl);
+    const atual = await ncmExistente(conn, codigo, { travar: true });
+    const novo = { descricao, ativo: booleano(body.ativo, Boolean(atual.ativo)) ? 1 : 0 };
+    await conn.query('UPDATE ncm SET descricao = ?, ativo = ? WHERE codigo = ?', [novo.descricao, novo.ativo, codigo]);
+    await registrarEvento(conn, usuario, 'ncm', codigo, 'ALTERADO', { descricao: atual.descricao, ativo: atual.ativo }, novo);
+    return { ncm: { codigo, ...novo, ativo: Boolean(novo.ativo) } };
+  });
+}
+
+// ── Vigências (IPI por NCM e CBS/IBS) ─────────────────────────────────────
+// Regras comuns, para preservar o histórico:
+//   - períodos da mesma chave não se sobrepõem;
+//   - nova vigência sem fim que começa depois de uma vigência aberta encerra a anterior no dia anterior;
+//   - vigência que já começou só tem o fim e a observação alterados; a alíquota e o início ficam como estão;
+//   - só vigência que ainda não começou pode ser excluída.
+
+const VIGENCIAS = {
+  ipi: {
+    tabela: 'ncm_ipi_vigencias',
+    entidade: 'ipi',
+    chave: (row) => ({ sql: 'ncm_codigo = ?', params: [row.ncm_codigo] }),
+    rotulo: (row) => `IPI do NCM ${row.ncm_codigo}`,
+  },
+  cbs_ibs: {
+    tabela: 'aliquotas_cbs_ibs',
+    entidade: 'cbs_ibs',
+    chave: (row) => ({ sql: 'tributo = ? AND ncm_codigo <=> ?', params: [row.tributo, row.ncm_codigo] }),
+    rotulo: (row) => `${row.tributo} ${row.ncm_codigo ? `do NCM ${row.ncm_codigo}` : 'geral'}`,
+  },
+};
+
+const formatarVigencia = (r, hoje) => ({
+  ...r,
+  aliquota: Number(r.aliquota),
+  situacao: r.vigencia_inicio > hoje ? 'FUTURA' : (r.vigencia_fim && r.vigencia_fim < hoje ? 'ENCERRADA' : 'VIGENTE'),
+});
+
+async function travarChave(conn, cfg, row) {
+  const nome = `crm_vig_${cfg.entidade}_${row.tributo ?? ''}_${row.ncm_codigo ?? 'geral'}`;
+  const [[r]] = await conn.query('SELECT GET_LOCK(?, 10) AS ok', [nome]);
+  if (!r.ok) throw conflict('Outra alteração desta alíquota está em andamento. Tente novamente.');
+  return async () => { await conn.query('SELECT RELEASE_LOCK(?)', [nome]); };
+}
+
+async function conferirSobreposicao(conn, cfg, row, { ignorarId = null } = {}) {
+  const chave = cfg.chave(row);
+  const [conflitos] = await conn.query(
+    `SELECT id, vigencia_inicio, vigencia_fim FROM ${cfg.tabela}
+      WHERE ${chave.sql} AND id <> ? AND vigencia_inicio <= ? AND (vigencia_fim IS NULL OR vigencia_fim >= ?)
+      ORDER BY vigencia_inicio LIMIT 1`,
+    [...chave.params, ignorarId ?? 0, row.vigencia_fim ?? '9999-12-31', row.vigencia_inicio],
+  );
+  if (conflitos.length) {
+    const c = conflitos[0];
+    throw conflict(`${cfg.rotulo(row)} já tem vigência de ${dataBr(c.vigencia_inicio)} a ${dataBr(c.vigencia_fim)} nesse período.`, { vigencia_id: c.id });
+  }
+}
+
+function diaAnterior(d) {
+  const dt = new Date(`${d}T00:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+function dadosVigencia(body, { exigirTudo = true } = {}) {
+  const aliquota = numero(body.aliquota, 'a alíquota (%)', { min: 0, max: 100, casas: 4, obrigatorio: exigirTudo });
+  const vigencia_inicio = data(body.vigencia_inicio, 'o início da vigência', { obrigatorio: exigirTudo });
+  const vigencia_fim = data(body.vigencia_fim, 'o fim da vigência', { obrigatorio: false });
+  const observacao = textoOuNull(body.observacao);
+  if (observacao && observacao.length > 255) throw badRequest('Observação com no máximo 255 caracteres.');
+  return { aliquota, vigencia_inicio, vigencia_fim, observacao };
+}
+
+async function criarVigencia(usuario, cfg, row) {
+  if (row.vigencia_fim && row.vigencia_fim < row.vigencia_inicio) throw badRequest('O fim da vigência não pode ser anterior ao início.');
+  return withTransaction(async (conn) => {
+    const liberar = await travarChave(conn, cfg, row);
+    try {
+      const chave = cfg.chave(row);
+      // Nova vigência sem fim (troca de alíquota) encerra a vigência aberta que começou antes, no dia anterior.
+      // Vigência com fim dentro de uma aberta é sobreposição: não encerra nada automaticamente.
+      const [[aberta]] = row.vigencia_fim ? [[null]] : await conn.query(
+        `SELECT * FROM ${cfg.tabela} WHERE ${chave.sql} AND vigencia_fim IS NULL AND vigencia_inicio < ?
+          ORDER BY vigencia_inicio DESC LIMIT 1`,
+        [...chave.params, row.vigencia_inicio],
+      );
+      if (aberta) {
+        const fim = diaAnterior(row.vigencia_inicio);
+        await conn.query(`UPDATE ${cfg.tabela} SET vigencia_fim = ?, atualizado_por = ? WHERE id = ?`, [fim, usuario.id, aberta.id]);
+        await registrarEvento(conn, usuario, cfg.entidade, aberta.id, 'ENCERRADO', { vigencia_fim: null }, { vigencia_fim: fim, motivo: 'nova vigência' });
+      }
+      await conferirSobreposicao(conn, cfg, row);
+      const colunas = Object.keys(row);
+      const [r] = await conn.query(
+        `INSERT INTO ${cfg.tabela} (${colunas.join(', ')}, criado_por, atualizado_por) VALUES (${colunas.map(() => '?').join(', ')}, ?, ?)`,
+        [...colunas.map((c) => row[c]), usuario.id, usuario.id],
+      );
+      await registrarEvento(conn, usuario, cfg.entidade, r.insertId, 'CRIADO', null, row);
+      const [[criado]] = await conn.query(`SELECT * FROM ${cfg.tabela} WHERE id = ?`, [r.insertId]);
+      return { vigencia: formatarVigencia(criado, hojeOperacao()), encerrou_anterior_id: aberta?.id ?? null };
+    } finally {
+      await liberar();
+    }
+  });
+}
+
+async function alterarVigencia(usuario, cfg, id, body) {
+  const vigenciaId = idPositivo(id, 'Vigência');
+  return withTransaction(async (conn) => {
+    const [[atual]] = await conn.query(`SELECT * FROM ${cfg.tabela} WHERE id = ? FOR UPDATE`, [vigenciaId]);
+    if (!atual) throw notFound('Vigência não encontrada.');
+    const liberar = await travarChave(conn, cfg, atual);
+    try {
+      const hoje = hojeOperacao();
+      const entrada = dadosVigencia(body, { exigirTudo: false });
+      const iniciada = atual.vigencia_inicio <= hoje;
+      const novo = {
+        aliquota: Number(atual.aliquota),
+        vigencia_inicio: atual.vigencia_inicio,
+        vigencia_fim: 'vigencia_fim' in body ? entrada.vigencia_fim : atual.vigencia_fim,
+        observacao: 'observacao' in body ? entrada.observacao : atual.observacao,
+      };
+      if (iniciada) {
+        const mudouAliquota = entrada.aliquota != null && entrada.aliquota !== Number(atual.aliquota);
+        const mudouInicio = entrada.vigencia_inicio != null && entrada.vigencia_inicio !== atual.vigencia_inicio;
+        if (mudouAliquota || mudouInicio) {
+          throw conflict('Esta vigência já começou: a alíquota e o início ficam preservados no histórico. Encerre-a e cadastre uma nova vigência.');
+        }
+      } else {
+        if (entrada.aliquota != null) novo.aliquota = entrada.aliquota;
+        if (entrada.vigencia_inicio != null) novo.vigencia_inicio = entrada.vigencia_inicio;
+      }
+      if (novo.vigencia_fim && novo.vigencia_fim < novo.vigencia_inicio) throw badRequest('O fim da vigência não pode ser anterior ao início.');
+      await conferirSobreposicao(conn, cfg, { ...atual, ...novo }, { ignorarId: atual.id });
+      await conn.query(
+        `UPDATE ${cfg.tabela} SET aliquota = ?, vigencia_inicio = ?, vigencia_fim = ?, observacao = ?, atualizado_por = ? WHERE id = ?`,
+        [novo.aliquota, novo.vigencia_inicio, novo.vigencia_fim, novo.observacao, usuario.id, atual.id],
+      );
+      const antes = { aliquota: Number(atual.aliquota), vigencia_inicio: atual.vigencia_inicio, vigencia_fim: atual.vigencia_fim, observacao: atual.observacao };
+      await registrarEvento(conn, usuario, cfg.entidade, atual.id, 'ALTERADO', antes, novo);
+      const [[salvo]] = await conn.query(`SELECT * FROM ${cfg.tabela} WHERE id = ?`, [atual.id]);
+      return { vigencia: formatarVigencia(salvo, hoje) };
+    } finally {
+      await liberar();
+    }
+  });
+}
+
+async function excluirVigencia(usuario, cfg, id) {
+  const vigenciaId = idPositivo(id, 'Vigência');
+  return withTransaction(async (conn) => {
+    const [[atual]] = await conn.query(`SELECT * FROM ${cfg.tabela} WHERE id = ? FOR UPDATE`, [vigenciaId]);
+    if (!atual) throw notFound('Vigência não encontrada.');
+    if (atual.vigencia_inicio <= hojeOperacao()) {
+      throw conflict('Só uma vigência que ainda não começou pode ser excluída. Para esta, informe o fim da vigência.');
+    }
+    await conn.query(`DELETE FROM ${cfg.tabela} WHERE id = ?`, [atual.id]);
+    await registrarEvento(conn, usuario, cfg.entidade, atual.id, 'EXCLUIDO', { ...atual, aliquota: Number(atual.aliquota) }, null);
+    return { ok: true };
+  });
+}
+
+// IPI por NCM
+export async function listarIpi(usuario, ncmCodigo) {
+  exigirAdmin(usuario);
+  const codigo = normalizarNcm(ncmCodigo);
+  const ncm = await ncmExistente(getPool(), codigo);
+  const hoje = hojeOperacao();
+  const [rows] = await getPool().query(
+    `SELECT v.*, u.nome AS atualizado_por_nome FROM ncm_ipi_vigencias v LEFT JOIN usuarios u ON u.id = v.atualizado_por
+      WHERE v.ncm_codigo = ? ORDER BY v.vigencia_inicio DESC`,
+    [codigo],
+  );
+  return { ncm: { ...ncm, ativo: Boolean(ncm.ativo) }, vigencias: rows.map((r) => formatarVigencia(r, hoje)) };
+}
+
+export async function criarIpi(usuario, ncmCodigo, body) {
+  exigirAdmin(usuario);
+  const codigo = normalizarNcm(ncmCodigo);
+  await ncmExistente(getPool(), codigo);
+  const dados = dadosVigencia(body);
+  return criarVigencia(usuario, VIGENCIAS.ipi, { ncm_codigo: codigo, ...dados });
+}
+
+export async function alterarIpi(usuario, id, body) {
+  exigirAdmin(usuario);
+  return alterarVigencia(usuario, VIGENCIAS.ipi, id, body);
+}
+
+export async function excluirIpi(usuario, id) {
+  exigirAdmin(usuario);
+  return excluirVigencia(usuario, VIGENCIAS.ipi, id);
+}
+
+// CBS e IBS
+const TRIBUTOS = ['CBS', 'IBS'];
+
+export async function listarCbsIbs(usuario, searchParams) {
+  exigirAdmin(usuario);
+  const hoje = hojeOperacao();
+  const where = [];
+  const params = [];
+  const tributo = texto(searchParams.get('tributo')).toUpperCase();
+  if (tributo) {
+    if (!TRIBUTOS.includes(tributo)) throw badRequest('Tributo inválido (use CBS ou IBS).');
+    where.push('a.tributo = ?');
+    params.push(tributo);
+  }
+  const ncm = texto(searchParams.get('ncm'));
+  if (ncm === 'geral') where.push('a.ncm_codigo IS NULL');
+  else if (ncm) { where.push('a.ncm_codigo = ?'); params.push(normalizarNcm(ncm)); }
+  const situacao = texto(searchParams.get('situacao')).toUpperCase();
+  if (situacao === 'VIGENTE') { where.push('a.vigencia_inicio <= ? AND (a.vigencia_fim IS NULL OR a.vigencia_fim >= ?)'); params.push(hoje, hoje); }
+  const [rows] = await getPool().query(
+    `SELECT a.*, n.descricao AS ncm_descricao, u.nome AS atualizado_por_nome
+       FROM aliquotas_cbs_ibs a LEFT JOIN ncm n ON n.codigo = a.ncm_codigo LEFT JOIN usuarios u ON u.id = a.atualizado_por
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY a.tributo, a.ncm_codigo IS NOT NULL, a.ncm_codigo, a.vigencia_inicio DESC LIMIT 2000`,
+    params,
+  );
+  return { aliquotas: rows.map((r) => formatarVigencia(r, hoje)) };
+}
+
+export async function criarCbsIbs(usuario, body) {
+  exigirAdmin(usuario);
+  const tributo = texto(body.tributo).toUpperCase();
+  if (!TRIBUTOS.includes(tributo)) throw badRequest('Informe o tributo: CBS ou IBS.');
+  const ncm_codigo = normalizarNcm(body.ncm_codigo, { obrigatorio: false });
+  if (ncm_codigo) await ncmExistente(getPool(), ncm_codigo);
+  return criarVigencia(usuario, VIGENCIAS.cbs_ibs, { tributo, ncm_codigo, ...dadosVigencia(body) });
+}
+
+export async function alterarCbsIbs(usuario, id, body) {
+  exigirAdmin(usuario);
+  return alterarVigencia(usuario, VIGENCIAS.cbs_ibs, id, body);
+}
+
+export async function excluirCbsIbs(usuario, id) {
+  exigirAdmin(usuario);
+  return excluirVigencia(usuario, VIGENCIAS.cbs_ibs, id);
+}
+
+// ── Produtos ─────────────────────────────────────────────────────────────
+
+const CAMPOS_PRODUTO = ['codigo_sap', 'descricao', 'unidade', 'categoria', 'ncm_codigo', 'ativo'];
+
+function produtoSaida(r) {
+  return {
+    id: r.id,
+    codigo: r.codigo_sap,
+    descricao: r.descricao ?? r.nome,
+    unidade: r.unidade,
+    categoria: r.categoria,
+    ncm_codigo: r.ncm_codigo,
+    ncm_descricao: r.ncm_descricao ?? null,
+    ativo: Boolean(r.ativo),
+    tabelas: r.tabelas == null ? undefined : Number(r.tabelas),
+    atualizado_em: r.atualizado_em,
+  };
+}
+
+export async function listarProdutos(usuario, searchParams) {
+  exigirAdmin(usuario);
+  const where = [];
+  const params = [];
+  const busca = texto(searchParams.get('busca'));
+  if (busca) {
+    where.push('(p.codigo_sap LIKE ? OR p.descricao LIKE ? OR p.nome LIKE ? OR p.ncm_codigo LIKE ?)');
+    params.push(`%${busca}%`, `%${busca}%`, `%${busca}%`, `${busca.replace(/\D/g, '') || busca}%`);
+  }
+  const situacao = texto(searchParams.get('situacao')).toUpperCase();
+  if (situacao === 'ATIVO') where.push('p.ativo = 1');
+  if (situacao === 'INATIVO') where.push('p.ativo = 0');
+  if (searchParams.get('sem_ncm') === '1') where.push('p.ncm_codigo IS NULL');
+  const [rows] = await getPool().query(
+    `SELECT p.*, n.descricao AS ncm_descricao,
+            (SELECT COUNT(*) FROM tabela_preco_itens t WHERE t.produto_id = p.id AND t.ativo = 1) AS tabelas
+       FROM produtos p LEFT JOIN ncm n ON n.codigo = p.ncm_codigo
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY COALESCE(p.descricao, p.nome) LIMIT 2000`,
+    params,
+  );
+  return { produtos: rows.map(produtoSaida) };
+}
+
+async function dadosProduto(conn, body, { criando }) {
+  const row = {};
+  const codigo = body.codigo ?? body.codigo_sap;
+  if (codigo !== undefined || criando) {
+    row.codigo_sap = texto(codigo);
+    if (!row.codigo_sap) throw badRequest('Informe o código do produto.');
+    if (row.codigo_sap.length > 40) throw badRequest('Código do produto com no máximo 40 caracteres.');
+  }
+  if (body.descricao !== undefined || criando) {
+    row.descricao = texto(body.descricao);
+    if (!row.descricao) throw badRequest('Informe a descrição do produto.');
+    if (row.descricao.length > 180) throw badRequest('Descrição com no máximo 180 caracteres.');
+  }
+  if (body.unidade !== undefined) row.unidade = textoOuNull(body.unidade)?.toUpperCase().slice(0, 10) ?? null;
+  if (body.categoria !== undefined) row.categoria = textoOuNull(body.categoria)?.slice(0, 100) ?? null;
+  if (body.ncm_codigo !== undefined) {
+    row.ncm_codigo = normalizarNcm(body.ncm_codigo, { obrigatorio: false });
+    if (row.ncm_codigo) await ncmExistente(conn, row.ncm_codigo);
+  }
+  if (body.ativo !== undefined || criando) row.ativo = booleano(body.ativo, true) ? 1 : 0;
+  return row;
+}
+
+export async function salvarProduto(usuario, id, body) {
+  exigirAdmin(usuario);
+  return withTransaction(async (conn) => {
+    const criando = id == null;
+    const row = await dadosProduto(conn, body, { criando });
+    if (row.codigo_sap) {
+      const [[dup]] = await conn.query('SELECT id FROM produtos WHERE codigo_sap = ? AND id <> ? LIMIT 1', [row.codigo_sap, criando ? 0 : Number(id)]);
+      if (dup) throw conflict(`Já existe produto com o código ${row.codigo_sap}.`);
+    }
+    if (criando) {
+      row.nome = row.descricao;
+      const colunas = Object.keys(row);
+      const [r] = await conn.query(
+        `INSERT INTO produtos (${colunas.join(', ')}) VALUES (${colunas.map(() => '?').join(', ')})`,
+        colunas.map((c) => row[c]),
+      );
+      await registrarEvento(conn, usuario, 'produto', r.insertId, 'CRIADO', null, row);
+      const [[novo]] = await conn.query('SELECT p.*, n.descricao AS ncm_descricao FROM produtos p LEFT JOIN ncm n ON n.codigo = p.ncm_codigo WHERE p.id = ?', [r.insertId]);
+      return { produto: produtoSaida(novo) };
+    }
+    const produtoId = idPositivo(id, 'Produto');
+    const [[atual]] = await conn.query('SELECT * FROM produtos WHERE id = ? FOR UPDATE', [produtoId]);
+    if (!atual) throw notFound('Produto não encontrado.');
+    const mudancas = Object.fromEntries(Object.entries(row).filter(([c, v]) => String(v ?? '') !== String(atual[c] ?? '')));
+    if (Object.keys(mudancas).length) {
+      const colunas = Object.keys(mudancas);
+      await conn.query(`UPDATE produtos SET ${colunas.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...colunas.map((c) => mudancas[c]), produtoId]);
+      const antes = Object.fromEntries(colunas.map((c) => [c, atual[c]]));
+      await registrarEvento(conn, usuario, 'produto', produtoId, 'ALTERADO', antes, mudancas);
+    }
+    const [[salvo]] = await conn.query('SELECT p.*, n.descricao AS ncm_descricao FROM produtos p LEFT JOIN ncm n ON n.codigo = p.ncm_codigo WHERE p.id = ?', [produtoId]);
+    return { produto: produtoSaida(salvo) };
+  });
+}
+
+// ── Preços ───────────────────────────────────────────────────────────────
+
+const tabelaSaida = (r) => ({
+  id: r.id,
+  codigo: r.codigo_sap,
+  nome: r.nome,
+  vigencia_inicio: r.vigencia_inicio,
+  vigencia_fim: r.vigencia_fim,
+  ativa: Boolean(r.ativa),
+  itens: r.itens == null ? undefined : Number(r.itens),
+  clientes: r.clientes == null ? undefined : Number(r.clientes),
+});
+
+export async function listarTabelasPreco(usuario) {
+  exigirAdmin(usuario);
+  const [rows] = await getPool().query(
+    `SELECT t.*,
+            (SELECT COUNT(*) FROM tabela_preco_itens i WHERE i.tabela_preco_id = t.id AND i.ativo = 1) AS itens,
+            (SELECT COUNT(*) FROM clientes c WHERE c.tabela_preco_id = t.id) AS clientes
+       FROM tabelas_preco t ORDER BY t.ativa DESC, t.nome`,
+  );
+  return { tabelas: rows.map(tabelaSaida) };
+}
+
+export async function salvarTabelaPreco(usuario, id, body) {
+  exigirAdmin(usuario);
+  return withTransaction(async (conn) => {
+    const criando = id == null;
+    let atual = null;
+    if (!criando) {
+      [[atual]] = await conn.query('SELECT * FROM tabelas_preco WHERE id = ? FOR UPDATE', [idPositivo(id, 'Tabela de preço')]);
+      if (!atual) throw notFound('Tabela de preço não encontrada.');
+    }
+    const novo = {
+      codigo_sap: body.codigo !== undefined ? textoOuNull(body.codigo) : (atual?.codigo_sap ?? null),
+      nome: body.nome !== undefined ? texto(body.nome) : (atual?.nome ?? ''),
+      vigencia_inicio: body.vigencia_inicio !== undefined ? data(body.vigencia_inicio, 'o início da vigência', { obrigatorio: false }) : (atual?.vigencia_inicio ?? null),
+      vigencia_fim: body.vigencia_fim !== undefined ? data(body.vigencia_fim, 'o fim da vigência', { obrigatorio: false }) : (atual?.vigencia_fim ?? null),
+      ativa: booleano(body.ativa, atual ? Boolean(atual.ativa) : true) ? 1 : 0,
+    };
+    if (!novo.nome) throw badRequest('Informe o nome da tabela de preço.');
+    if (novo.nome.length > 120) throw badRequest('Nome da tabela com no máximo 120 caracteres.');
+    if (novo.vigencia_inicio && novo.vigencia_fim && novo.vigencia_fim < novo.vigencia_inicio) throw badRequest('O fim da vigência não pode ser anterior ao início.');
+    if (novo.codigo_sap) {
+      const [[dup]] = await conn.query('SELECT id FROM tabelas_preco WHERE codigo_sap = ? AND id <> ?', [novo.codigo_sap, atual?.id ?? 0]);
+      if (dup) throw conflict(`Já existe tabela de preço com o código ${novo.codigo_sap}.`);
+    }
+    if (atual && atual.ativa && !novo.ativa) {
+      const [[uso]] = await conn.query('SELECT COUNT(*) AS n FROM clientes WHERE tabela_preco_id = ? AND ativo = 1', [atual.id]);
+      if (uso.n > 0 && !booleano(body.confirmar_inativacao, false)) {
+        throw conflict(`${uso.n} cliente(s) ativo(s) usam esta tabela. Sem tabela ativa, eles não conseguem fazer pedidos. Confirme para inativar.`, { clientes: uso.n, exige_confirmacao: true });
+      }
+    }
+    let tabelaId = atual?.id;
+    if (criando) {
+      const [r] = await conn.query(
+        'INSERT INTO tabelas_preco (codigo_sap, nome, vigencia_inicio, vigencia_fim, ativa) VALUES (?, ?, ?, ?, ?)',
+        [novo.codigo_sap, novo.nome, novo.vigencia_inicio, novo.vigencia_fim, novo.ativa],
+      );
+      tabelaId = r.insertId;
+      await registrarEvento(conn, usuario, 'tabela_preco', tabelaId, 'CRIADO', null, novo);
+    } else {
+      await conn.query(
+        'UPDATE tabelas_preco SET codigo_sap = ?, nome = ?, vigencia_inicio = ?, vigencia_fim = ?, ativa = ? WHERE id = ?',
+        [novo.codigo_sap, novo.nome, novo.vigencia_inicio, novo.vigencia_fim, novo.ativa, tabelaId],
+      );
+      const antes = { codigo_sap: atual.codigo_sap, nome: atual.nome, vigencia_inicio: atual.vigencia_inicio, vigencia_fim: atual.vigencia_fim, ativa: atual.ativa };
+      await registrarEvento(conn, usuario, 'tabela_preco', tabelaId, 'ALTERADO', antes, novo);
+    }
+    const [[salva]] = await conn.query('SELECT * FROM tabelas_preco WHERE id = ?', [tabelaId]);
+    return { tabela: tabelaSaida(salva) };
+  });
+}
+
+export async function listarItensTabela(usuario, tabelaId) {
+  exigirAdmin(usuario);
+  const id = idPositivo(tabelaId, 'Tabela de preço');
+  const [[tabela]] = await getPool().query('SELECT * FROM tabelas_preco WHERE id = ?', [id]);
+  if (!tabela) throw notFound('Tabela de preço não encontrada.');
+  const [rows] = await getPool().query(
+    `SELECT i.id, i.produto_id, i.preco_base, i.desconto_max_pct, i.ativo, i.atualizado_em,
+            p.codigo_sap AS produto_codigo, COALESCE(p.descricao, p.nome) AS produto_descricao, p.unidade, p.ativo AS produto_ativo
+       FROM tabela_preco_itens i JOIN produtos p ON p.id = i.produto_id
+      WHERE i.tabela_preco_id = ? ORDER BY produto_descricao`,
+    [id],
+  );
+  return {
+    tabela: tabelaSaida(tabela),
+    itens: rows.map((r) => ({
+      ...r,
+      preco_base: Number(r.preco_base),
+      desconto_max_pct: Number(r.desconto_max_pct),
+      preco_minimo: Math.round(Number(r.preco_base) * (1 - Number(r.desconto_max_pct) / 100) * 100) / 100,
+      ativo: Boolean(r.ativo),
+      produto_ativo: Boolean(r.produto_ativo),
+    })),
+  };
+}
+
+// Inclui ou altera o preço de um produto na tabela. Pedidos já gravados guardam o próprio preço
+// (pedido_itens.preco_tabela / preco_unitario) e não mudam.
+export async function salvarItemTabela(usuario, tabelaId, body) {
+  exigirAdmin(usuario);
+  const id = idPositivo(tabelaId, 'Tabela de preço');
+  const produtoId = idPositivo(body.produto_id, 'Produto');
+  return withTransaction(async (conn) => {
+    const [[tabela]] = await conn.query('SELECT id FROM tabelas_preco WHERE id = ? FOR UPDATE', [id]);
+    if (!tabela) throw notFound('Tabela de preço não encontrada.');
+    const [[produto]] = await conn.query('SELECT id, ativo FROM produtos WHERE id = ?', [produtoId]);
+    if (!produto) throw notFound('Produto não encontrado.');
+    const [[atual]] = await conn.query('SELECT * FROM tabela_preco_itens WHERE tabela_preco_id = ? AND produto_id = ? FOR UPDATE', [id, produtoId]);
+    const novo = {
+      preco_base: body.preco_base !== undefined ? numero(body.preco_base, 'o preço', { min: 0.01, max: 9999999999, casas: 2 }) : Number(atual?.preco_base ?? NaN),
+      desconto_max_pct: body.desconto_max_pct !== undefined
+        ? numero(body.desconto_max_pct, 'o desconto máximo (%)', { min: 0, max: 100, casas: 2 })
+        : Number(atual?.desconto_max_pct ?? 0),
+      ativo: booleano(body.ativo, atual ? Boolean(atual.ativo) : true) ? 1 : 0,
+    };
+    if (!Number.isFinite(novo.preco_base)) throw badRequest('Informe o preço.');
+    if (novo.ativo && !produto.ativo) throw badRequest('O produto está inativo. Ative o produto antes de colocá-lo à venda nesta tabela.');
+    let itemId = atual?.id;
+    if (!atual) {
+      const [r] = await conn.query(
+        'INSERT INTO tabela_preco_itens (tabela_preco_id, produto_id, preco_base, desconto_max_pct, ativo) VALUES (?, ?, ?, ?, ?)',
+        [id, produtoId, novo.preco_base, novo.desconto_max_pct, novo.ativo],
+      );
+      itemId = r.insertId;
+      await registrarEvento(conn, usuario, 'preco', itemId, 'CRIADO', null, { tabela_preco_id: id, produto_id: produtoId, ...novo });
+    } else {
+      const antes = { preco_base: Number(atual.preco_base), desconto_max_pct: Number(atual.desconto_max_pct), ativo: atual.ativo };
+      if (antes.preco_base !== novo.preco_base || antes.desconto_max_pct !== novo.desconto_max_pct || Number(antes.ativo) !== novo.ativo) {
+        await conn.query('UPDATE tabela_preco_itens SET preco_base = ?, desconto_max_pct = ?, ativo = ? WHERE id = ?', [novo.preco_base, novo.desconto_max_pct, novo.ativo, itemId]);
+        await registrarEvento(conn, usuario, 'preco', itemId, 'ALTERADO', { tabela_preco_id: id, produto_id: produtoId, ...antes }, novo);
+      }
+    }
+    return { item: { id: itemId, tabela_preco_id: id, produto_id: produtoId, ...novo, ativo: Boolean(novo.ativo) } };
+  });
+}

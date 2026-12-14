@@ -1,0 +1,1 @@
+CRM000000123|OK|4500012345|Pedido criado

@@ -1,0 +1,1 @@
+CRM000000124|ERRO||Cliente bloqueado para faturamento no SAP

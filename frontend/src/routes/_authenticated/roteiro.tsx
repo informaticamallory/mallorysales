@@ -1,0 +1,10 @@
+import { createFileRoute, redirect } from "@tanstack/react-router";
+
+// Etapa 1: O Roteiro do dia saiu do menu e do fluxo ativo. A rota continua existindo só para que links
+// e favoritos antigos não quebrem: redireciona para a Carteira. Os dados continuam no banco;
+// a tela antiga está em arquivados/etapa1-agenda-roteiro-integracao.
+export const Route = createFileRoute("/_authenticated/roteiro")({
+  beforeLoad: () => {
+    throw redirect({ to: "/carteira", replace: true });
+  },
+});

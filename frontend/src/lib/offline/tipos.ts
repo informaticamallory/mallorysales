@@ -1,0 +1,58 @@
+// Etapa 4 — tipos do pacote offline (GET /api/offline/pacote) e das opções do editor de pedido.
+
+export type ProdutoTabela = {
+  id: number;
+  codigo_sap: string | null;
+  descricao: string;
+  unidade: string;
+  grupo: string;
+  preco_base: number;
+  desconto_max_pct: number;
+  preco_minimo: number;
+};
+
+// Mesmo formato de /api/comercial/opcoes-pedido (o editor usa os dois).
+export type OpcoesPedido = {
+  cliente?: { id: number; razao_social: string | null; condicao_pagamento: string | null };
+  vendedor: { id: number; nome: string; codigo: string | null; rotulo: string } | null;
+  tabela: { id: number; nome: string; vigencia_inicio: string; vigencia_fim: string | null } | null;
+  produtos: ProdutoTabela[];
+  grupos: string[];
+  condicoesPagamento: { id: number; descricao: string }[];
+  tiposPedido: { id: number; descricao: string }[];
+  tiposFrete: string[];
+  condicaoPadrao: string | null;
+  problemas: string[];
+};
+
+export type ClientePacote = {
+  id: number;
+  codigo_sap?: string | null;
+  razao_social: string | null;
+  nome_fantasia: string | null;
+  nome: string | null;
+  cnpj: string | null;
+  documento: string | null;
+  cidade: string | null;
+  uf: string | null;
+  grupo_id: number | null;
+  condicao_pagamento: string | null;
+  tabela_preco_id: number | null;
+  vendedor_id: number | null;
+  ativo: boolean;
+  problemas: string[];
+};
+
+export type PacoteOffline = {
+  gerado_em: string;
+  usuario: { id: number; login: string; nome: string; perfil: string };
+  clientes: ClientePacote[];
+  grupos: { id: number; nome: string }[];
+  vendedores: { id: number; nome: string; codigo: string | null; rotulo: string }[];
+  tabelas: { id: number; nome: string; vigencia_inicio: string; vigencia_fim: string | null; produtos: ProdutoTabela[] }[];
+  condicoesPagamento: { id: number; descricao: string }[];
+  tiposPedido: { id: number; descricao: string }[];
+  tiposFrete: string[];
+  resumo: { clientes: number; clientes_aptos: number; tabelas: number; produtos: number; condicoes: number };
+  pendencias: string[];
+};

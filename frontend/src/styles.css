@@ -1,0 +1,170 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* UI kit Mallory (cores convertidas de OKLCH para HSL). Laranja Mallory #ff6600, menu lateral escuro. */
+    --radius: 0.75rem;
+    --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+    --font-heading: "Sora", "Inter", ui-sans-serif, system-ui, sans-serif;
+    --background: 31 40% 98%;        /* #fcf9f7 */
+    --foreground: 211 28% 13%;       /* #172029 */
+    --card: 0 0% 100%;
+    --card-foreground: 211 28% 13%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 211 28% 13%;
+    --primary: 25 100% 48%;          /* #f76500 */
+    --primary-foreground: 0 0% 100%;
+    --primary-50: 31 100% 96%;
+    --primary-100: 31 100% 92%;      /* #ffecd8 */
+    --primary-600: 22 100% 44%;      /* #df5200 */
+    --primary-700: 20 100% 35%;      /* #b33c00 */
+    --secondary: 210 35% 10%;        /* #101921 mallory-ink */
+    --secondary-foreground: 210 20% 96%;
+    --muted: 31 28% 95%;             /* #f6f3ef */
+    --muted-foreground: 214 8% 42%;  /* #626a73 */
+    --accent: 138 75% 91%;           /* sucesso suave */
+    --accent-foreground: 151 100% 20%;
+    --accent-50: 138 75% 96%;
+    --accent-100: 138 75% 91%;
+    --accent-600: 149 62% 42%;       /* #29ac68 */
+    --destructive: 0 80% 58%;        /* #ea3c3c */
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 12% 89%;           /* #e0e3e7 */
+    --input: 214 10% 82%;
+    --ring: 24 100% 50%;             /* #ff6600 */
+    --chart-1: 25 100% 48%;
+    --chart-2: 44 83% 58%;
+    --chart-3: 149 62% 42%;
+    --chart-4: 197 92% 41%;
+    --chart-5: 289 41% 55%;
+    --sidebar: 211 34% 8%;           /* #0e141c */
+    --sidebar-foreground: 211 20% 91%;
+    --sidebar-muted: 211 7% 58%;
+    --sidebar-primary: 25 100% 48%;
+    --sidebar-accent: 211 25% 13%;   /* #182029 */
+    --sidebar-border: 211 18% 16%;
+  }
+
+  .dark {
+    /* Tema escuro do UI kit Mallory */
+    color-scheme: dark;
+    --background: 211 47% 6%;
+    --foreground: 211 27% 95%;
+    --card: 211 32% 10%;
+    --card-foreground: 211 27% 95%;
+    --popover: 211 25% 13%;
+    --popover-foreground: 211 27% 95%;
+    --primary: 25 100% 54%;
+    --primary-foreground: 0 0% 100%;
+    --primary-50: 25 90% 12%;
+    --primary-100: 25 90% 17%;
+    --primary-600: 25 100% 60%;
+    --primary-700: 31 100% 71%;
+    --secondary: 211 25% 13%;
+    --secondary-foreground: 211 27% 95%;
+    --muted: 211 25% 13%;
+    --muted-foreground: 211 9% 65%;
+    --accent: 153 80% 13%;
+    --accent-foreground: 152 55% 70%;
+    --accent-50: 153 80% 9%;
+    --accent-100: 153 80% 13%;
+    --accent-600: 152 55% 49%;
+    --destructive: 2 100% 69%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 211 20% 18%;
+    --input: 211 18% 24%;
+    --ring: 25 100% 54%;
+    --chart-1: 25 100% 54%;
+    --chart-2: 43 85% 63%;
+    --chart-3: 152 55% 49%;
+    --chart-4: 200 76% 55%;
+    --chart-5: 289 53% 64%;
+    --sidebar: 215 56% 3%;
+    --sidebar-foreground: 211 18% 90%;
+    --sidebar-muted: 211 6% 55%;
+    --sidebar-primary: 25 100% 54%;
+    --sidebar-accent: 211 38% 9%;
+    --sidebar-border: 211 30% 11%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.01em;
+  }
+}
+
+@layer utilities {
+  @keyframes orders-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes orders-drawer-in {
+    from {
+      opacity: 0.96;
+      transform: translateX(28px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes orders-modal-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .orders-overlay {
+    animation: orders-fade-in 160ms ease-out both;
+  }
+
+  .orders-drawer {
+    animation: orders-drawer-in 240ms ease-out both;
+  }
+
+  .orders-modal {
+    animation: orders-modal-in 200ms ease-out both;
+  }
+}
+
+/* Modo escuro: as telas antigas usam cores fixas (bg-white, slate-*). Aqui elas passam a seguir o tema,
+   sem precisar reescrever cada tela. */
+.dark .bg-white, .dark .bg-slate-50, .dark .bg-white\/90, .dark .bg-white\/80 { background-color: hsl(var(--card)); }
+.dark .bg-slate-100, .dark .bg-slate-200, .dark .hover\:bg-slate-50:hover, .dark .hover\:bg-slate-100:hover,
+.dark .bg-muted\/40, .dark .hover\:bg-muted\/40:hover, .dark .bg-muted\/60 { background-color: hsl(var(--muted)); }
+.dark .disabled\:bg-slate-50:disabled { background-color: hsl(var(--muted)); }
+.dark .text-slate-900, .dark .text-slate-800, .dark .text-slate-700, .dark .hover\:text-slate-900:hover { color: hsl(var(--foreground)); }
+.dark .text-slate-600, .dark .text-slate-500, .dark .text-slate-400, .dark .disabled\:text-slate-500:disabled { color: hsl(var(--muted-foreground)); }
+.dark .border-slate-100, .dark .border-slate-200, .dark .border-slate-300, .dark .divide-slate-100 > * + *, .dark .divide-slate-200 > * + * { border-color: hsl(var(--border)); }
+.dark input, .dark select, .dark textarea { color-scheme: dark; }
+.dark input:not([type=checkbox]):not([type=radio]), .dark select, .dark textarea { background-color: hsl(var(--background)); color: hsl(var(--foreground)); border-color: hsl(var(--input)); }
+/* Selos e avisos em tons pastel: mais escuros no modo escuro, mantendo a cor. */
+.dark .bg-blue-50, .dark .bg-blue-100 { background-color: rgb(37 99 235 / 0.18); }
+.dark .bg-emerald-50, .dark .bg-emerald-100, .dark .bg-green-50, .dark .bg-green-100 { background-color: rgb(16 185 129 / 0.16); }
+.dark .bg-amber-50, .dark .bg-amber-100, .dark .bg-yellow-50 { background-color: rgb(245 158 11 / 0.16); }
+.dark .bg-rose-50, .dark .bg-rose-100, .dark .bg-red-50, .dark .bg-red-100 { background-color: rgb(244 63 94 / 0.16); }
+.dark .text-blue-700, .dark .text-blue-800 { color: rgb(147 197 253); }
+.dark .text-emerald-700, .dark .text-emerald-800, .dark .text-green-700 { color: rgb(110 231 183); }
+.dark .text-amber-700, .dark .text-amber-800, .dark .text-amber-900 { color: rgb(252 211 77); }
+.dark .text-rose-700, .dark .text-rose-800, .dark .text-red-700 { color: rgb(253 164 175); }
+.dark .recharts-default-tooltip { background-color: hsl(var(--popover)) !important; border-color: hsl(var(--border)) !important; color: hsl(var(--foreground)); }
+.recharts-default-tooltip { border-radius: 10px; }

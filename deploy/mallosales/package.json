@@ -1,0 +1,16 @@
+{
+  "name": "mallosales",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "db:migrate": "node scripts-migrar.js"
+  },
+  "dependencies": {
+    "mysql2": "^3.14.1"
+  }
+}

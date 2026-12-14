@@ -1,0 +1,5 @@
+codigo;razao_social;nome_fantasia;cnpj;cidade;uf;tabela_preco;condicao_pagamento;representante;ultima_compra;ativo
+HML-A1;Cliente Homologação A1 Ltda;Mercado A1;11.222.333/0001-81;Campinas;SP;HML-T01;HML-C30;TRA;15/11/2026;S
+HML-A3;Cliente Homologação A3 Ltda;Padaria A3;;Jundiaí;SP;HML-T01;HML-C3060;TRA;;S
+HML-B1;Cliente Homologação B1 Ltda;Mercado B1;;Sorocaba;SP;HML-T01;HML-C30;TRA;01/06/2026;S
+HML-B3;Cliente Homologação B3 Ltda;Empório B3;;Santos;SPX;HML-T01;HML-C30;TRB;;S
