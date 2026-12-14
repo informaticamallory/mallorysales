@@ -6,7 +6,8 @@
 FROM node:22-slim AS telas
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# legacy-peer-deps: o lockfile já fixa as versões; o npm 10 da imagem recusa o aviso de peer do @tanstack/react-start (pede Vite 7).
+RUN npm ci --legacy-peer-deps --no-audit --no-fund
 COPY frontend/ ./
 RUN npx vite build
 
