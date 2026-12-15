@@ -276,29 +276,34 @@ function ClientesPage() {
   return (
     <AppLayout title="Clientes">
       <div className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold">Clientes</h1>
-            <p className="text-sm text-muted-foreground">{clientes.length} cadastrado{clientes.length !== 1 ? "s" : ""}</p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-semibold">Clientes</h1>
+              <p className="text-sm text-muted-foreground">{clientes.length} cadastrado{clientes.length !== 1 ? "s" : ""}</p>
+            </div>
+            <button onClick={() => abrirModal({})} className="flex shrink-0 items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-600 sm:hidden">
+              <i className="ri-add-line" /> Novo
+            </button>
           </div>
-          <div className="flex gap-2">
-            <div className="relative">
+          <div className="flex w-full gap-2 sm:w-auto">
+            <div className="relative min-w-0 flex-1 sm:flex-none">
               <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <input
                 placeholder="Buscar..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="pl-9 pr-3 py-2 rounded-md border border-border bg-card text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                className="w-full pl-9 pr-3 py-2 rounded-md border border-border bg-card text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 sm:w-64"
               />
             </div>
             {podeGerirGrupos && (
-              <button type="button" onClick={() => setGerindoGrupos(true)} className="px-4 py-2 rounded-md border border-border text-sm hover:bg-muted flex items-center gap-2">
+              <button type="button" onClick={() => setGerindoGrupos(true)} className="flex shrink-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted sm:px-4">
                 <i className="ri-node-tree" /> Grupos
               </button>
             )}
             <button
               onClick={() => abrirModal({})}
-              className="px-4 py-2 rounded-md bg-primary text-white text-sm font-medium hover:bg-primary-600 flex items-center gap-2"
+              className="hidden items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-600 sm:flex"
             >
               <i className="ri-add-line" /> Novo cliente
             </button>
@@ -306,23 +311,51 @@ function ClientesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground">Cadastro de cliente novo:</span>
+          <span className="w-full text-xs font-medium text-muted-foreground sm:w-auto">Cadastro de cliente novo:</span>
           {([["", "Todos"], ...(Object.keys(SITUACAO_CADASTRO) as SituacaoCadastro[]).map((s) => [s, `${SITUACAO_CADASTRO[s].label} (${contadores[s]})`])] as [string, string][]).map(([v, l]) => (
             <button key={v || "todos"} type="button" aria-pressed={filtroCadastro === v} onClick={() => setFiltroCadastro(v as SituacaoCadastro | "")}
               className={`min-h-8 rounded-full border px-3 text-xs ${filtroCadastro === v ? "border-primary bg-primary/10 font-medium text-primary-700" : "border-border bg-card text-muted-foreground hover:bg-muted"} ${v === "PENDENCIA" && contadores.PENDENCIA ? "text-amber-800" : ""}`}>
               {l}
             </button>
           ))}
-          <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">Grupo
+          {grupos.length > 0 && <label className="flex items-center gap-2 text-xs text-muted-foreground sm:ml-auto">Grupo
             <select value={filtroGrupo} onChange={(e) => setFiltroGrupo(e.target.value)} className="min-h-8 rounded-md border border-border bg-card px-2 text-xs text-foreground">
               <option value="">Todos</option>
               {grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
               <option value="sem">Sem grupo</option>
             </select>
-          </label>
+          </label>}
         </div>
 
-        <div className="bg-card border border-border rounded-xl overflow-hidden shadow-sm">
+        <div className="space-y-2 sm:hidden">
+          {filtered.length === 0 && <p className="rounded-xl border border-border bg-card py-10 text-center text-sm text-muted-foreground">Nenhum cliente encontrado.</p>}
+          {filtered.map((c) => {
+            const statusLabel = getCustomerStatus(c);
+            return (
+              <div key={c.id} className="rounded-xl border border-border bg-card p-3 shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <button type="button" onClick={() => setViewing(c)} className="min-w-0 text-left">
+                    <div className="truncate text-sm font-medium text-foreground">{c.nome_fantasia ?? c.razao_social ?? c.nome ?? "—"}</div>
+                    {c.nome_fantasia && <div className="truncate text-xs text-muted-foreground">{c.razao_social ?? c.nome}</div>}
+                  </button>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold text-white ${statusLabel === "IMPLANTADO" ? "bg-emerald-600" : "bg-red-600"}`}>{statusLabel}</span>
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {[c.cnpj ?? c.documento, c.codigo_sap && `SAP ${c.codigo_sap}`, nomeGrupo(c.grupo_id)].filter(Boolean).join(" · ") || "—"}
+                </div>
+                {c.cadastro_situacao && <div className="mt-1"><SeloCadastro situacao={c.cadastro_situacao} /></div>}
+                {c.cadastro_situacao === "PENDENCIA" && c.cadastro_observacao && <p className="mt-1 text-[11px] text-amber-800">{c.cadastro_observacao}</p>}
+                <div className="mt-2 flex gap-1 border-t border-border pt-2">
+                  <button onClick={() => setViewing(c)} className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-md border border-border text-xs text-muted-foreground"><i className="ri-eye-line" /> Ver</button>
+                  <Link to="/cliente/$clienteId" params={{ clienteId: String(c.id) }} search={{ aba: "compras" } as never} className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-md border border-border text-xs text-muted-foreground"><i className="ri-pie-chart-line" /> 360°</Link>
+                  <button onClick={() => abrirModal(c)} className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-md border border-border text-xs text-muted-foreground"><i className="ri-edit-line" /> Editar</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="hidden bg-card border border-border rounded-xl overflow-hidden shadow-sm sm:block">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1180px] text-xs">
               <thead className="bg-muted text-muted-foreground uppercase">
@@ -784,6 +817,8 @@ function ClienteModal({
               Acompanhe a situação nesta tela (filtro "Cadastro de cliente novo") e na ficha do cliente.
             </p>
           )}
+          {/* Sem grupo cadastrado não há o que escolher: o campo só aparece quando existe grupo (ou o cliente já tem um). */}
+          {(grupos.some((g) => g.ativo) || grupoId != null || nomeGrupo) && (
           <div className="rounded-lg border border-border p-3">
             <label className="block text-xs font-medium text-muted-foreground">Grupo de clientes (o cliente é um polo: filial ou unidade do grupo)
               {podeVincular ? (
@@ -797,6 +832,7 @@ function ClienteModal({
               )}
             </label>
           </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">Ao completar os campos obrigatórios (<b className="text-destructive">*</b>) de uma parte, o formulário passa para a próxima.</p>
             <div role="group" aria-label="Forma de visualização" className="inline-flex rounded-md border border-border p-0.5 text-xs">

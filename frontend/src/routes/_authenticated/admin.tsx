@@ -18,9 +18,9 @@ export const Route = createFileRoute("/_authenticated/admin")({
 // Etapa 1: cadastros exclusivos do Admin. A tela só organiza; quem garante o acesso é o servidor
 // (todas as rotas /api/admin/* e /api/users exigem o perfil Admin).
 const ABAS = [
-  { chave: "representantes", label: "Representantes (LANDIX)", icone: "ri-team-line" },
+  { chave: "representantes", label: "Representantes (LANDIX)", curto: "Representantes", icone: "ri-team-line" },
   { chave: "perfis", label: "Perfis e áreas", icone: "ri-shield-user-line" },
-  { chave: "produtos", label: "Produtos (+ NCM)", icone: "ri-box-3-line" },
+  { chave: "produtos", label: "Produtos (+ NCM)", curto: "Produtos", icone: "ri-box-3-line" },
   { chave: "precos", label: "Preços", icone: "ri-price-tag-3-line" },
   { chave: "ncm", label: "NCM e IPI", icone: "ri-file-list-3-line" },
   { chave: "cbs-ibs", label: "CBS e IBS", icone: "ri-percent-line" },
@@ -84,13 +84,13 @@ function AdminPage() {
   return (
     <AppLayout title="Administração">
       <div className="space-y-5">
-        <div ref={barra} className="relative flex max-w-full gap-1 overflow-x-auto rounded-full border border-border bg-muted p-1 sm:w-fit" role="tablist">
+        <div ref={barra} className="relative grid grid-cols-2 gap-1 rounded-2xl border border-border bg-muted p-1 sm:flex sm:w-fit sm:max-w-full sm:flex-wrap sm:rounded-full" role="tablist">
           {ABAS.map((a) => (
             <button key={a.chave} type="button" role="tab" aria-selected={aba === a.chave}
               data-aba={a.chave}
               onClick={() => trocar(a.chave)}
-              className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] transition-colors ${aba === a.chave ? "bg-card font-semibold text-primary-700 shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-              <i className={a.icone} />{a.label}
+              className={`flex min-w-0 items-center gap-1.5 rounded-full px-3 py-2 text-[13px] transition-colors sm:shrink-0 sm:px-3.5 sm:py-1.5 ${aba === a.chave ? "bg-card font-semibold text-primary-700 shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+              <i className={a.icone} /><span className="truncate sm:hidden">{"curto" in a ? a.curto : a.label}</span><span className="hidden sm:inline">{a.label}</span>
             </button>
           ))}
         </div>

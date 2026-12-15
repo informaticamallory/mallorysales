@@ -15,15 +15,20 @@ export function AbaRepresentantes() {
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery({ queryKey: ["admin-users"], queryFn: adminApi.usuarios });
   const [busca, setBusca] = useState("");
-  const [perfil, setPerfil] = useState("VENDEDOR");
+  // Filtro: "base:VENDEDOR" (tipo) ou "pa:12" (perfil de acesso, ex.: Gerente).
+  const [perfil, setPerfil] = useState("base:VENDEDOR");
   const [form, setForm] = useState<Form | null>(null);
   const [importando, setImportando] = useState(false);
   const historico = useHistorico();
   const usuarios = data?.users ?? [];
   const nomePorId = useMemo(() => new Map(usuarios.map((u) => [u.id, u.nome])), [usuarios]);
 
+  const painel = useQuery({ queryKey: ["admin-perfis"], queryFn: adminApi.perfis });
+  const perfisDoFiltro = (painel.data?.perfis ?? []).filter((p) => p.ativo);
   const lista = usuarios.filter((u) => {
-    if (perfil && u.perfil !== perfil) return false;
+    if (perfil.startsWith("base:") && u.perfil !== perfil.slice(5)) return false;
+    if (perfil.startsWith("pa:") && u.perfilAcessoId !== Number(perfil.slice(3))) return false;
+    if (perfil === "sem" && u.perfilAcessoId) return false;
     const b = busca.trim().toLowerCase();
     if (!b) return true;
     return [u.nome, u.login, u.email, u.codigoRepresentanteSap, u.referenciaLandix, u.nomeContato, u.equipeVendas, u.ufRegiao, u.cargo].some((v) => String(v ?? "").toLowerCase().includes(b));
@@ -50,7 +55,6 @@ export function AbaRepresentantes() {
       setForm(null);
     },
   });
-  const painel = useQuery({ queryKey: ["admin-perfis"], queryFn: adminApi.perfis });
 
   return (
     <div className="space-y-4">
@@ -63,7 +67,8 @@ export function AbaRepresentantes() {
               className="flex min-h-10 items-center justify-center gap-2 rounded-md border border-primary px-4 text-sm font-medium text-primary hover:bg-primary/10">
               <i className="ri-file-excel-2-line" /> Importar planilha
             </button>
-            <BotaoNovo onClick={() => { salvar.reset(); setForm({ perfil: perfil || "VENDEDOR", ativo: true }); }}>Novo usuário</BotaoNovo>
+            <BotaoNovo onClick={() => { salvar.reset(); const pa = perfisDoFiltro.find((p) => `pa:${p.id}` === perfil);
+              setForm(pa ? { perfil: pa.base, perfilAcessoId: pa.id, ativo: true } : { perfil: perfil.startsWith("base:") ? perfil.slice(5) : "VENDEDOR", ativo: true }); }}>Novo usuário</BotaoNovo>
           </div>
         }
       />
@@ -71,7 +76,13 @@ export function AbaRepresentantes() {
         <Busca valor={busca} onChange={setBusca} placeholder="Buscar por nome, login, e-mail, código SAP ou LANDIX" />
         <select value={perfil} onChange={(e) => setPerfil(e.target.value)} className={`${campo} sm:w-56`} aria-label="Filtrar por perfil">
           <option value="">Todos os perfis</option>
-          {PERFIS.map((p) => <option key={p.valor} value={p.valor}>{p.rotulo}</option>)}
+          <optgroup label="Tipo">
+            {PERFIS.map((p) => <option key={p.valor} value={`base:${p.valor}`}>{p.valor === "GERENTE" ? "Comercial (Gerentes e Analistas)" : p.rotulo}</option>)}
+          </optgroup>
+          {perfisDoFiltro.length > 0 && <optgroup label="Perfil de acesso">
+            {perfisDoFiltro.map((p) => <option key={p.id} value={`pa:${p.id}`}>{p.nome}</option>)}
+            {usuarios.some((u) => !u.perfilAcessoId) && <option value="sem">Sem perfil de acesso</option>}
+          </optgroup>}
         </select>
       </div>
       {error && <ErroLinha mensagem={(error as Error).message} />}

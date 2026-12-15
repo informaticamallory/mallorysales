@@ -67,10 +67,7 @@ export function OfflineIndicador() {
       >
         <i className={online ? "ri-wifi-line" : "ri-wifi-off-line"} />
         <span className="hidden sm:inline">{online ? "Online" : "Offline"}</span>
-        <span className={`hidden rounded-full px-1.5 py-0.5 md:inline ${status.pronto ? "bg-emerald-600/15" : "bg-amber-500/25"}`}>
-          {status.pronto ? "Pronto para offline" : "Incompleto"}
-        </span>
-        {!status.pronto && <i className="ri-error-warning-line text-amber-500 md:hidden" />}
+        {/* O detalhe do preparo offline fica só no painel (ao clicar): o selo "Incompleto" confundia o usuário. */}
         {pendentes + atencao > 0 && (
           <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${atencao ? "bg-rose-600 text-white" : "bg-amber-500 text-white"}`} title="Pedidos no aparelho aguardando sincronização ou revisão">
             {pendentes + atencao}
