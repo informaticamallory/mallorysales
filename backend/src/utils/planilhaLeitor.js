@@ -62,24 +62,29 @@ function colunaIndice(ref) {
   return n - 1;
 }
 
-function lerXlsx(buf) {
+// Todas as abas do workbook, na ordem das abas: [{ nome, linhas }]. Sem workbook.xml, só sheet1.xml.
+function lerAbasXlsx(buf) {
   const ler = lerZip(buf);
   const compartilhados = [];
   const ss = ler('xl/sharedStrings.xml');
   if (ss) for (const m of ss.matchAll(/<si>([\s\S]*?)<\/si>/g)) compartilhados.push(textoRico(m[1]));
-
-  // Primeira aba do workbook (pela relação), com fallback para sheet1.xml.
-  let caminho = 'xl/worksheets/sheet1.xml';
   const wb = ler('xl/workbook.xml');
-  const rels = ler('xl/_rels/workbook.xml.rels');
-  const rid = wb && /<sheet\b[^>]*\br:id="([^"]+)"/.exec(wb)?.[1];
-  if (rid && rels) {
-    const alvo = new RegExp(`<Relationship\\b[^>]*Id="${rid}"[^>]*Target="([^"]+)"`).exec(rels)?.[1]
-      ?? new RegExp(`<Relationship\\b[^>]*Target="([^"]+)"[^>]*Id="${rid}"`).exec(rels)?.[1];
-    if (alvo) caminho = alvo.startsWith('/') ? alvo.slice(1) : `xl/${alvo.replace(/^\.\//, '')}`;
+  const rels = ler('xl/_rels/workbook.xml.rels') ?? '';
+  const abas = [];
+  for (const m of (wb ?? '').matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const nome = desescapar(/\bname="([^"]*)"/.exec(m[1])?.[1] ?? '');
+    const rid = /\br:id="([^"]+)"/.exec(m[1])?.[1];
+    const alvo = rid && (new RegExp(`<Relationship\\b[^>]*Id="${rid}"[^>]*Target="([^"]+)"`).exec(rels)?.[1]
+      ?? new RegExp(`<Relationship\\b[^>]*Target="([^"]+)"[^>]*Id="${rid}"`).exec(rels)?.[1]);
+    if (alvo) abas.push({ nome, caminho: alvo.startsWith('/') ? alvo.slice(1) : `xl/${alvo.replace(/^\.\//, '')}` });
   }
-  const sheet = ler(caminho);
-  if (!sheet) throw erro('Não encontrei a primeira aba da planilha.');
+  if (!abas.length) abas.push({ nome: '', caminho: 'xl/worksheets/sheet1.xml' });
+  const lidas = abas.map((a) => ({ nome: a.nome, xml: ler(a.caminho) })).filter((a) => a.xml);
+  if (!lidas.length) throw erro('Não encontrei a primeira aba da planilha.');
+  return lidas.map((a) => ({ nome: a.nome, linhas: linhasDaAba(a.xml, compartilhados) }));
+}
+
+function linhasDaAba(sheet, compartilhados) {
 
   const linhas = [];
   for (const r of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
@@ -126,6 +131,14 @@ function lerCsv(buf) {
   if (cel || linha.length) { linha.push(cel.trim()); linhas.push(linha); }
   return linhas;
 }
+
+// Todas as abas ([{ nome, linhas }]); CSV vira uma aba só.
+export function lerAbasPlanilha(buf, nomeArquivo = '') {
+  const ehZip = buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b;
+  return ehZip ? lerAbasXlsx(buf) : [{ nome: '', linhas: lerPlanilha(buf, nomeArquivo) }];
+}
+
+const lerXlsx = (buf) => lerAbasXlsx(buf)[0].linhas;
 
 export function lerPlanilha(buf, nomeArquivo = '') {
   const ehZip = buf.length > 4 && buf.readUInt32LE(0) === 0x04034b50;

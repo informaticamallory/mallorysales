@@ -37,13 +37,13 @@ export function sendJson(response, statusCode, data) {
 }
 
 // Download de arquivo (PDF, anexo). Nome em ASCII + filename* UTF-8.
-export function sendArquivo(response, { conteudo, tipo, nome, inline }) {
+export function sendArquivo(response, { conteudo, tipo, nome, inline, cache }) {
   const ascii = String(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
   response.writeHead(200, {
     'Content-Type': tipo,
     'Content-Length': conteudo.length,
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(nome)}`,
-    'Cache-Control': 'no-store',
+    'Cache-Control': cache ?? 'no-store',
     'X-Content-Type-Options': 'nosniff',
     ...corsHeaders(response.req),
     'Access-Control-Expose-Headers': 'Content-Disposition',

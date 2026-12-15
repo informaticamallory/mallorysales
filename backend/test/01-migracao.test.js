@@ -24,7 +24,7 @@ describe('Critério 1 — instalação em banco vazio', () => {
     const nome = novoBanco('vazio');
     const { aplicarMigracoes } = await import('../src/db/migrator.js');
     const aplicadas = await aplicarMigracoes({ ...configBase(), database: nome }, { criarBanco: true, log: () => {} });
-    assert.deepEqual(aplicadas, ['001_estrutura_base.js', '002_consolidacao_fase0.js', '003_senhas_com_hash.js', '004_crm_carteira_e_cargas_sap.js', '005_orcamentos_aprovacao_envio_sap.js', '006_roteiro_de_visitas.js', '007_cadastros_admin.js', '008_grupos_polos_notificacoes.js', '009_pedidos_operacao_email.js', '010_metas.js', '011_usuarios_importacao.js', '012_perfis_areas.js', '013_telefone_maior.js', '014_ibs_estadual_municipal.js']);
+    assert.deepEqual(aplicadas, ['001_estrutura_base.js', '002_consolidacao_fase0.js', '003_senhas_com_hash.js', '004_crm_carteira_e_cargas_sap.js', '005_orcamentos_aprovacao_envio_sap.js', '006_roteiro_de_visitas.js', '007_cadastros_admin.js', '008_grupos_polos_notificacoes.js', '009_pedidos_operacao_email.js', '010_metas.js', '011_usuarios_importacao.js', '012_perfis_areas.js', '013_telefone_maior.js', '014_ibs_estadual_municipal.js', '015_produtos_cadastro_completo.js']);
 
     const conn = await conexaoBanco(nome);
     const lista = await tabelas(conn);

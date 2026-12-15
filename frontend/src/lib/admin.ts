@@ -43,9 +43,10 @@ export type LinhaImportacao = {
   linha: number;
   codigo: string;
   nome: string;
-  cargo: string | null;
-  login: string | null;
-  resp: string | null;
+  cargo?: string | null;
+  login?: string | null;
+  resp?: string | null;
+  descricao?: string;
   acao: "CRIAR" | "ATUALIZAR" | "SEM_MUDANCA" | "ERRO";
   mudancas: string[];
   erros: string[];
@@ -55,7 +56,7 @@ export type ResultadoImportacao = {
   modo: "previa" | "aplicar";
   resumo: { total: number; criar: number; atualizar: number; sem_mudanca: number; erro: number };
   linhas: LinhaImportacao[];
-  avisos: string[];
+  avisos?: string[];
 };
 
 export type Produto = {
@@ -66,9 +67,44 @@ export type Produto = {
   categoria: string | null;
   ncm_codigo: string | null;
   ncm_descricao: string | null;
+  imagem_url?: string | null;
   ativo: boolean;
   tabelas?: number;
-};
+} & Partial<Record<CampoMedida, string | number | null>>;
+
+// Cadastro completo do produto (planilha CADASTRO DE PRODUTOS), por aba. Espelha backend/src/services/produtoMedidas.js.
+export type GrupoMedida = "geral" | "individual" | "master";
+export const CAMPOS_MEDIDAS = [
+  { c: "grupo_mercadoria_codigo", rotulo: "Cód. grupo", grupo: "geral", tipo: "texto", max: 20 },
+  { c: "linha_produto", rotulo: "Linha de produtos", grupo: "geral", tipo: "texto", max: 100 },
+  { c: "familia_produto", rotulo: "Família de produtos", grupo: "geral", tipo: "texto", max: 100 },
+  { c: "curva_abc", rotulo: "Curva ABC", grupo: "geral", tipo: "texto", max: 5 },
+  { c: "curva_abc_descricao", rotulo: "Desc. curva ABC", grupo: "geral", tipo: "texto", max: 100 },
+  { c: "centro", rotulo: "Centros", grupo: "geral", tipo: "texto", max: 60 },
+  { c: "fabricado", rotulo: "Fabricado em (centros)", grupo: "geral", tipo: "texto", max: 60 },
+  { c: "codigo_barras", rotulo: "EAN/GTIN 13", grupo: "individual", tipo: "texto", max: 20 },
+  { c: "peso_liquido", rotulo: "Peso líquido", grupo: "individual", tipo: "numero" },
+  { c: "peso_bruto", rotulo: "Peso bruto", grupo: "individual", tipo: "numero" },
+  { c: "unidade_peso", rotulo: "UM peso", grupo: "individual", tipo: "unidade" },
+  { c: "comprimento", rotulo: "Comprimento", grupo: "individual", tipo: "numero" },
+  { c: "largura", rotulo: "Largura", grupo: "individual", tipo: "numero" },
+  { c: "altura", rotulo: "Altura", grupo: "individual", tipo: "numero" },
+  { c: "unidade_dimensao", rotulo: "UM dimensões", grupo: "individual", tipo: "unidade" },
+  { c: "volume", rotulo: "Volume", grupo: "individual", tipo: "numero" },
+  { c: "unidade_volume", rotulo: "UM volume", grupo: "individual", tipo: "unidade" },
+  { c: "gtin_master", rotulo: "GTIN 14", grupo: "master", tipo: "texto", max: 20 },
+  { c: "unidades_caixa_master", rotulo: "Unidades por caixa", grupo: "master", tipo: "inteiro" },
+  { c: "master_peso_liquido", rotulo: "Peso líquido", grupo: "master", tipo: "numero" },
+  { c: "master_peso_bruto", rotulo: "Peso bruto", grupo: "master", tipo: "numero" },
+  { c: "master_unidade_peso", rotulo: "UM peso", grupo: "master", tipo: "unidade" },
+  { c: "master_comprimento", rotulo: "Comprimento", grupo: "master", tipo: "numero" },
+  { c: "master_largura", rotulo: "Largura", grupo: "master", tipo: "numero" },
+  { c: "master_altura", rotulo: "Altura", grupo: "master", tipo: "numero" },
+  { c: "master_unidade_dimensao", rotulo: "UM dimensões", grupo: "master", tipo: "unidade" },
+  { c: "master_volume", rotulo: "Volume", grupo: "master", tipo: "numero" },
+  { c: "master_unidade_volume", rotulo: "UM volume", grupo: "master", tipo: "unidade" },
+] as const satisfies readonly { c: string; rotulo: string; grupo: GrupoMedida; tipo: string; max?: number }[];
+export type CampoMedida = (typeof CAMPOS_MEDIDAS)[number]["c"];
 
 export type TabelaPreco = {
   id: number;
@@ -136,7 +172,14 @@ export const adminApi = {
   importarUsuarios: (modo: "previa" | "aplicar", body: { nome_arquivo: string; conteudo_base64: string }) =>
     apiFetch<ResultadoImportacao>(`/api/users/importar?modo=${modo}`, json("POST", body)),
 
+  importarProdutos: async (modo: "previa" | "aplicar", body: { nome_arquivo: string; conteudo_base64: string }) => {
+    const r = await apiFetch<ResultadoImportacao & { linhas: (LinhaImportacao & { descricao?: string })[] }>(`/api/admin/produtos/importar?modo=${modo}`, json("POST", body));
+    return { ...r, linhas: r.linhas.map((l) => ({ ...l, nome: l.descricao ?? "" })) };
+  },
   produtos: (p: { busca?: string; situacao?: string; sem_ncm?: string }) => apiFetch<{ produtos: Produto[] }>(`/api/admin/produtos${qs(p)}`),
+  salvarImagemProduto: (id: number, body: { nome_arquivo: string; conteudo_base64: string }) =>
+    apiFetch<{ imagem_url: string }>(`/api/admin/produtos/${id}/imagem`, json("PUT", body)),
+  removerImagemProduto: (id: number) => apiFetch<{ imagem_url: null }>(`/api/admin/produtos/${id}/imagem`, { method: "DELETE" }),
   salvarProduto: (id: number | null, body: unknown) =>
     id ? apiFetch<{ produto: Produto }>(`/api/admin/produtos/${id}`, json("PATCH", body)) : apiFetch<{ produto: Produto }>("/api/admin/produtos", json("POST", body)),
 

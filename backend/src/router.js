@@ -21,6 +21,8 @@ import * as sap from './services/sapService.js';
 import * as sapCadastros from './services/sapCadastrosService.js';
 import * as usuarios from './services/usuarioService.js';
 import * as importacaoUsuarios from './services/importacaoUsuariosService.js';
+import * as importacaoProdutos from './services/importacaoProdutosService.js';
+import * as produtoImagem from './services/produtoImagemService.js';
 import * as perfisAcesso from './services/perfilAcessoService.js';
 import * as documentoEmail from './services/documentoEmailService.js';
 import { HttpError, notFound, readJson, sendArquivo, sendJson, unauthorized } from './utils/http.js';
@@ -87,6 +89,16 @@ rota('POST', '/api/users/importar', async ({ usuario, body, url }) => {
 const ENTIDADES_TRILHA = 'perfil_acesso|area|usuario|produto|tabela_preco|preco|ncm|ipi|cbs_ibs|grupo_cliente|polo_grupo|cliente_cadastro|notificacao_destinatarios';
 rota('GET', `/api/admin/historico/(?<entidade>${ENTIDADES_TRILHA})/(?<id>[0-9]{1,20}|ADM_VENDAS|FINANCEIRO)`, async ({ usuario, params }) =>
   [200, await admin.historicoCadastro(usuario, params.entidade, params.id)]);
+// Importação da planilha de cadastro de produtos: ?modo=previa (não grava) | aplicar.
+rota('POST', '/api/admin/produtos/importar', async ({ usuario, body, url }) =>
+  [200, await importacaoProdutos.importarProdutos(usuario, body, url.searchParams.get('modo') === 'aplicar' ? 'aplicar' : 'previa')], { comBody: true });
+// Imagem do produto: o Admin envia/remove; a leitura é pública (a tag <img> não envia token).
+rota('PUT', '/api/admin/produtos/(?<id>\\d+)/imagem', async ({ usuario, params, body }) =>
+  [200, await produtoImagem.salvarImagemProduto(usuario, params.id, body)], { comBody: true });
+rota('DELETE', '/api/admin/produtos/(?<id>\\d+)/imagem', async ({ usuario, params }) =>
+  [200, await produtoImagem.removerImagemProduto(usuario, params.id)]);
+rota('GET', '/api/produtos/(?<id>\\d+)/imagem', async ({ params, url }) =>
+  [200, await produtoImagem.lerImagemProduto(params.id, url.searchParams.get('v'))], { publica: true });
 rota('GET', '/api/admin/produtos', async ({ usuario, url }) => [200, await admin.listarProdutos(usuario, url.searchParams)]);
 rota('POST', '/api/admin/produtos', async ({ usuario, body }) => [201, await admin.salvarProduto(usuario, null, body)], { comBody: true });
 rota('(?:PUT|PATCH)', '/api/admin/produtos/(?<id>\\d+)', async ({ usuario, params, body }) =>

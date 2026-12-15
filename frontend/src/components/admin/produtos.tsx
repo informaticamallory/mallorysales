@@ -1,15 +1,28 @@
-// Produtos (+ NCM): código, descrição, unidade, grupo, situação e vínculo com o NCM.
+// Produtos (+ NCM): código, descrição, unidade, grupo, situação e vínculo com o NCM, e o cadastro completo
+// (planilha CADASTRO DE PRODUTOS) em abas: Geral, Caixa individual e Caixa master.
 // Produto não é excluído: fica inativo, para preservar os pedidos e o histórico.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Botao, Modal } from "@/components/crm-modais";
-import { adminApi, fmtNcm, type Produto } from "@/lib/admin";
+import { adminApi, CAMPOS_MEDIDAS, fmtNcm, type CampoMedida, type GrupoMedida, type Produto } from "@/lib/admin";
+import { ImportarPlanilha } from "./importar-representantes";
+import { API_URL } from "@/lib/offline/conexao";
 import { BotaoNovo, Busca, Cabecalho, campo, ErroLinha, IconeAcao, rotulo, Selo, Tabela, td, th, useHistorico } from "./comum";
 
-type Form = { id?: number; codigo: string; descricao: string; unidade: string; categoria: string; ncm_codigo: string; ativo: boolean };
+type Form = { id?: number; codigo: string; descricao: string; unidade: string; categoria: string; ncm_codigo: string; ativo: boolean; m: Partial<Record<CampoMedida, string>>;
+  // Imagem (opcional): a atual vem do cadastro; a nova fica no formulário e só é enviada ao salvar.
+  imagem_url?: string | null; imagemNova?: { nome: string; base64: string; previa: string } | null; removerImagem?: boolean };
 
-const vazio: Form = { codigo: "", descricao: "", unidade: "UN", categoria: "", ncm_codigo: "", ativo: true };
+const vazio: Form = { codigo: "", descricao: "", unidade: "UN", categoria: "", ncm_codigo: "", ativo: true, m: {} };
+const fmtNum = (v: unknown) => (v == null || v === "" ? "" : String(v).replace(".", ","));
+const formDoProduto = (p: Produto): Form => ({
+  id: p.id, codigo: p.codigo ?? "", descricao: p.descricao, unidade: p.unidade ?? "", categoria: p.categoria ?? "", ncm_codigo: p.ncm_codigo ?? "", ativo: p.ativo,
+  imagem_url: p.imagem_url ?? null,
+  m: Object.fromEntries(CAMPOS_MEDIDAS.map((x) => [x.c, x.tipo === "numero" ? fmtNum(p[x.c]) : p[x.c] == null ? "" : String(p[x.c])])),
+});
+const COLUNAS_PLANILHA = "Cód. SAP · Produto · Cód. Grupo · Grupo de Mercadorias · Centro · UM Produto · Linha de Produtos · Família de Produtos · Curva ABC · "
+  + "Desc. Curva ABC · Fabricado · NCM · Cód. EAN/GTIN 13 · pesos, medidas e volume da caixa individual · Cód. EAN/GTIN 128 · Unid. por caixa · pesos, medidas e volume da caixa master";
 
 function useBuscaAtrasada(valor: string) {
   const [v, setV] = useState(valor);
@@ -29,12 +42,24 @@ export function AbaProdutos() {
   const filtros = { busca: buscaAtiva, situacao, sem_ncm: semNcm ? "1" : undefined };
   const { data, isLoading, error } = useQuery({ queryKey: ["admin-produtos", filtros], queryFn: () => adminApi.produtos(filtros) });
   const [form, setForm] = useState<Form | null>(null);
+  const [importando, setImportando] = useState(false);
   const historico = useHistorico();
 
   const salvar = useMutation({
-    mutationFn: (f: Form) => adminApi.salvarProduto(f.id ?? null, {
-      codigo: f.codigo, descricao: f.descricao, unidade: f.unidade, categoria: f.categoria, ncm_codigo: f.ncm_codigo, ativo: f.ativo,
-    }),
+    mutationFn: async (f: Form) => {
+      const r = await adminApi.salvarProduto(f.id ?? null, {
+        codigo: f.codigo, descricao: f.descricao, unidade: f.unidade, categoria: f.categoria, ncm_codigo: f.ncm_codigo, ativo: f.ativo,
+        ...Object.fromEntries(CAMPOS_MEDIDAS.map((x) => [x.c, f.m[x.c] ?? ""])),
+      });
+      // A imagem vai depois do produto (o produto novo só tem id depois de salvo).
+      try {
+        if (f.imagemNova) await adminApi.salvarImagemProduto(r.produto.id, { nome_arquivo: f.imagemNova.nome, conteudo_base64: f.imagemNova.base64 });
+        else if (f.removerImagem && f.imagem_url) await adminApi.removerImagemProduto(r.produto.id);
+      } catch (e) {
+        toast.error(`Produto salvo, mas a imagem não: ${(e as Error).message}`, { duration: 10000 });
+      }
+      return r;
+    },
     onSuccess: () => {
       toast.success("Produto salvo.");
       qc.invalidateQueries({ queryKey: ["admin-produtos"] });
@@ -48,7 +73,13 @@ export function AbaProdutos() {
   return (
     <div className="space-y-4">
       <Cabecalho titulo="Produtos (+ NCM)" descricao="Cadastro usado na Entrada de Pedidos. O preço de cada produto fica na aba Preços."
-        acao={<BotaoNovo onClick={() => abrir(vazio)}>Novo produto</BotaoNovo>} />
+        acao={<div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setImportando(true)}
+            className="flex min-h-10 items-center gap-2 rounded-md border border-primary/40 px-4 text-sm font-medium text-primary-700 hover:bg-primary-50">
+            <i className="ri-file-excel-2-line" /> Importar planilha
+          </button>
+          <BotaoNovo onClick={() => abrir(vazio)}>Novo produto</BotaoNovo>
+        </div>} />
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Busca valor={busca} onChange={setBusca} placeholder="Buscar por código, descrição ou NCM" />
         <select value={situacao} onChange={(e) => setSituacao(e.target.value)} className={`${campo} sm:w-40`} aria-label="Situação">
@@ -69,7 +100,8 @@ export function AbaProdutos() {
             {produtos.map((p: Produto) => (
               <tr key={p.id} className="border-t border-border hover:bg-muted/40">
                 <td className={`${td} whitespace-nowrap font-mono text-xs`}>{p.codigo ?? "—"}</td>
-                <td className={td}><div className="font-medium">{p.descricao}</div><div className="text-xs text-muted-foreground">{p.unidade ?? ""}</div></td>
+                <td className={td}><div className="font-medium">{p.descricao}</div>
+                  <div className="text-xs text-muted-foreground">{[p.unidade, p.linha_produto, p.familia_produto, p.curva_abc && `Curva ${p.curva_abc}`].filter(Boolean).join(" · ")}</div></td>
                 <td className={`${td} text-muted-foreground`}>{p.categoria ?? "—"}</td>
                 <td className={td}>
                   {p.ncm_codigo
@@ -81,9 +113,7 @@ export function AbaProdutos() {
                 <td className={td}>
                   <div className="flex justify-end gap-1.5">
                     <IconeAcao icone="ri-history-line" titulo="Histórico de alterações" onClick={() => historico.abrir({ entidade: "produto", id: p.id, titulo: p.descricao })} />
-                    <IconeAcao icone="ri-edit-line" titulo="Editar" onClick={() => abrir({
-                      id: p.id, codigo: p.codigo ?? "", descricao: p.descricao, unidade: p.unidade ?? "", categoria: p.categoria ?? "", ncm_codigo: p.ncm_codigo ?? "", ativo: p.ativo,
-                    })} />
+                    <IconeAcao icone="ri-edit-line" titulo="Editar" onClick={() => abrir(formDoProduto(p))} />
                   </div>
                 </td>
               </tr>
@@ -92,25 +122,73 @@ export function AbaProdutos() {
         )}
       </Tabela>
       {form && <ProdutoModal form={form} setForm={setForm} salvando={salvar.isPending} erro={salvar.error ? (salvar.error as Error).message : null} onSalvar={() => !salvar.isPending && salvar.mutate(form)} />}
+      {importando && (
+        <ImportarPlanilha titulo="Importar cadastro de produtos" subtitulo="Planilha CADASTRO DE PRODUTOS (.xlsx ou .csv)" onClose={() => setImportando(false)}
+          importar={adminApi.importarProdutos} invalidar={["admin-produtos"]} rotuloNome="Produto"
+          ajuda={<>
+            <p><b>Colunas esperadas</b> (linha de cabeçalho com "Cód. SAP"): {COLUNAS_PLANILHA}.</p>
+            <p className="mt-1">
+              Cód. SAP é a chave: código novo cria o produto (ativo); código existente é atualizado. <b>Célula em branco mantém o valor atual.</b> O mesmo
+              código em várias linhas (um por centro) vira um produto só, com todos os centros. O NCM precisa estar cadastrado
+              em NCM e IPI; se não estiver, a prévia avisa e o produto entra sem NCM. Com várias abas, vale a aba do cadastro. Preços não vêm da planilha.
+            </p>
+          </>} />
+      )}
       {historico.modal}
+    </div>
+  );
+}
+
+const ABAS_PRODUTO: { chave: "geral" | Exclude<GrupoMedida, "geral">; label: string }[] = [
+  { chave: "geral", label: "Geral" }, { chave: "individual", label: "Caixa individual" }, { chave: "master", label: "Caixa master" },
+];
+
+// Campos de uma aba, em linhas: [campo, unidade ao lado]. Medidas sempre com a unidade junto (ex.: 0,68 KG).
+function CamposMedida({ grupo, form, set }: { grupo: GrupoMedida; form: Form; set: (p: Partial<Form>) => void }) {
+  const campos = CAMPOS_MEDIDAS.filter((x) => x.grupo === grupo);
+  const muda = (c: CampoMedida, v: string) => set({ m: { ...form.m, [c]: v } });
+  return (
+    <div className="grid gap-3 sm:grid-cols-4">
+      {campos.map((x) => (
+        <label key={x.c} className={`block ${x.tipo === "texto" && (x.max ?? 0) > 20 ? "sm:col-span-2" : ""}`}>
+          <span className={rotulo}>{x.rotulo}</span>
+          <input className={campo} value={form.m[x.c] ?? ""} inputMode={x.tipo === "numero" || x.tipo === "inteiro" ? "decimal" : undefined}
+            maxLength={x.tipo === "unidade" ? 10 : "max" in x ? x.max : 20}
+            placeholder={x.tipo === "unidade" ? (x.c.includes("peso") ? "KG" : x.c.includes("volume") ? "L" : "CM") : x.tipo === "numero" ? "0,000" : ""}
+            onChange={(e) => muda(x.c, x.tipo === "unidade" ? e.target.value.toUpperCase() : e.target.value)} />
+        </label>
+      ))}
     </div>
   );
 }
 
 function ProdutoModal({ form, setForm, salvando, erro, onSalvar }: { form: Form; setForm: (f: Form | null) => void; salvando: boolean; erro: string | null; onSalvar: () => void }) {
   const set = (p: Partial<Form>) => setForm({ ...form, ...p });
+  const [aba, setAba] = useState<(typeof ABAS_PRODUTO)[number]["chave"]>("geral");
+  const numeroRuim = CAMPOS_MEDIDAS.find((x) => (x.tipo === "numero" || x.tipo === "inteiro") && (form.m[x.c] ?? "").trim()
+    && !(Number((form.m[x.c] ?? "").replace(",", ".")) >= 0 && (x.tipo !== "inteiro" || Number.isInteger(Number(form.m[x.c])))));
   const { data: ncms } = useQuery({ queryKey: ["admin-ncm", ""], queryFn: () => adminApi.ncm() });
   const digitos = form.ncm_codigo.replace(/\D/g, "");
   const ncmEscolhido = ncms?.ncm.find((n) => n.codigo === digitos);
   const faltando = !form.codigo.trim() ? "Informe o código." : !form.descricao.trim() ? "Informe a descrição."
-    : digitos && digitos.length !== 8 ? "O NCM tem 8 dígitos." : digitos && ncms && !ncmEscolhido ? "NCM não cadastrado: cadastre-o antes na aba NCM e IPI." : null;
+    : digitos && digitos.length !== 8 ? "O NCM tem 8 dígitos." : digitos && ncms && !ncmEscolhido ? "NCM não cadastrado: cadastre-o antes na aba NCM e IPI."
+    : numeroRuim ? `${numeroRuim.rotulo} (${ABAS_PRODUTO.find((a) => a.chave === numeroRuim.grupo)?.label}): número inválido.` : null;
   return (
     <Modal titulo={form.id ? "Editar produto" : "Novo produto"} subtitulo={form.id ? form.descricao : undefined} onClose={() => setForm(null)} aviso={erro}
       rodape={<>
         <Botao onClick={() => setForm(null)}>Cancelar</Botao>
         <Botao primario disabled={salvando || Boolean(faltando)} onClick={onSalvar}>{salvando ? "Salvando..." : "Salvar"}</Botao>
       </>}>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="mb-4 grid grid-cols-3 gap-1 rounded-full border border-border bg-muted p-1" role="tablist">
+        {ABAS_PRODUTO.map((a) => (
+          <button key={a.chave} type="button" role="tab" aria-selected={aba === a.chave} onClick={() => setAba(a.chave)}
+            className={`truncate rounded-full px-2 py-1.5 text-[13px] ${aba === a.chave ? "bg-card font-semibold text-primary-700 shadow-sm" : "text-muted-foreground"}`}>{a.label}</button>
+        ))}
+      </div>
+      {aba === "individual" && <CamposMedida grupo="individual" form={form} set={set} />}
+      {aba === "master" && <CamposMedida grupo="master" form={form} set={set} />}
+      {aba !== "geral" && faltando && <p className="mt-3 text-xs text-muted-foreground">{faltando}</p>}
+      <div className={`grid gap-3 sm:grid-cols-2 ${aba === "geral" ? "" : "hidden"}`}>
         <label className="block"><span className={rotulo}>Código *</span>
           <input className={campo} maxLength={40} value={form.codigo} onChange={(e) => set({ codigo: e.target.value })} /></label>
         <label className="block"><span className={rotulo}>Unidade</span>
@@ -124,6 +202,8 @@ function ProdutoModal({ form, setForm, salvando, erro, onSalvar }: { form: Form;
           <datalist id="lista-ncm">{ncms?.ncm.filter((n) => n.ativo).map((n) => <option key={n.codigo} value={n.codigo}>{fmtNcm(n.codigo)} — {n.descricao}</option>)}</datalist>
           {ncmEscolhido && <span className="mt-1 block text-xs text-muted-foreground">{ncmEscolhido.descricao}{ncmEscolhido.ativo ? "" : " (NCM inativo)"}</span>}
         </label>
+        <div className="sm:col-span-2"><CamposMedida grupo="geral" form={form} set={set} /></div>
+        <div className="sm:col-span-2"><ImagemProduto form={form} set={set} /></div>
         <label className="flex items-center gap-2 sm:col-span-2">
           <input type="checkbox" className="h-5 w-5 accent-primary" checked={form.ativo} onChange={(e) => set({ ativo: e.target.checked })} />
           <span className="text-sm">Produto ativo (inativo não aparece na Entrada de Pedidos)</span>
@@ -131,5 +211,41 @@ function ProdutoModal({ form, setForm, salvando, erro, onSalvar }: { form: Form;
         {faltando && <p className="text-xs text-muted-foreground sm:col-span-2">{faltando}</p>}
       </div>
     </Modal>
+  );
+}
+
+const TIPOS_IMAGEM = ["image/jpeg", "image/png", "image/webp"];
+
+// Imagem opcional: JPG, PNG ou WebP de até 2 MB. Prévia na hora; o envio acontece ao salvar o produto.
+function ImagemProduto({ form, set }: { form: Form; set: (p: Partial<Form>) => void }) {
+  const atual = form.imagemNova?.previa ?? (form.removerImagem || !form.imagem_url ? null : `${API_URL}${form.imagem_url}`);
+  function escolher(arquivo: File | undefined) {
+    if (!arquivo) return;
+    if (!TIPOS_IMAGEM.includes(arquivo.type)) return void toast.error("Formato não aceito: use JPG, PNG ou WebP.");
+    if (arquivo.size > 2 * 1024 * 1024) return void toast.error("Imagem acima de 2 MB. Reduza o tamanho e escolha de novo.");
+    const leitor = new FileReader();
+    leitor.onload = () => { const dados = String(leitor.result ?? ""); set({ imagemNova: { nome: arquivo.name, base64: dados, previa: dados }, removerImagem: false }); };
+    leitor.onerror = () => toast.error("Não foi possível ler a imagem.");
+    leitor.readAsDataURL(arquivo);
+  }
+  return (
+    <div>
+      <span className={rotulo}>Imagem do produto (opcional)</span>
+      <div className="flex items-center gap-3 rounded-xl border border-dashed border-border p-3">
+        <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
+          {atual ? <img src={atual} alt="Imagem do produto" className="h-full w-full object-contain" /> : <i className="ri-image-line text-2xl text-muted-foreground" />}
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap gap-2">
+            <label className="flex min-h-9 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-3 text-sm font-medium hover:bg-muted">
+              <i className="ri-upload-2-line" /> {atual ? "Trocar imagem" : "Escolher imagem"}
+              <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => { escolher(e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
+            {atual && <Botao onClick={() => set({ imagemNova: null, removerImagem: Boolean(form.imagem_url) })}>Remover</Botao>}
+          </div>
+          <p className="text-xs text-muted-foreground">JPG, PNG ou WebP, até 2 MB.{form.imagemNova || form.removerImagem ? " A mudança vale ao salvar." : ""}</p>
+        </div>
+      </div>
+    </div>
   );
 }

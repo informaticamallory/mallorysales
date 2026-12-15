@@ -8,6 +8,7 @@ import { getPool, withTransaction } from '../db/pool.js';
 import { badRequest, conflict, notFound } from '../utils/http.js';
 import { dataValida, hojeOperacao } from '../utils/datas.js';
 import { exigirAdmin } from './acesso.js';
+import { CAMPOS_MEDIDAS, igualMedida, saidaMedida, valorMedida } from './produtoMedidas.js';
 
 const texto = (v) => (v == null ? '' : String(v).trim());
 const textoOuNull = (v) => texto(v) || null;
@@ -379,7 +380,9 @@ function produtoSaida(r) {
     categoria: r.categoria,
     ncm_codigo: r.ncm_codigo,
     ncm_descricao: r.ncm_descricao ?? null,
+    imagem_url: r.imagem_url ?? null,
     ativo: Boolean(r.ativo),
+    ...Object.fromEntries(CAMPOS_MEDIDAS.map((m) => [m.c, saidaMedida(m, r[m.c])])),
     tabelas: r.tabelas == null ? undefined : Number(r.tabelas),
     atualizado_em: r.atualizado_em,
   };
@@ -409,7 +412,7 @@ export async function listarProdutos(usuario, searchParams) {
   return { produtos: rows.map(produtoSaida) };
 }
 
-async function dadosProduto(conn, body, { criando }) {
+export async function dadosProduto(conn, body, { criando }) {
   const row = {};
   const codigo = body.codigo ?? body.codigo_sap;
   if (codigo !== undefined || criando) {
@@ -429,7 +432,22 @@ async function dadosProduto(conn, body, { criando }) {
     if (row.ncm_codigo) await ncmExistente(conn, row.ncm_codigo);
   }
   if (body.ativo !== undefined || criando) row.ativo = booleano(body.ativo, true) ? 1 : 0;
+  for (const m of CAMPOS_MEDIDAS) {
+    try {
+      const v = valorMedida(m, body[m.c]);
+      if (v !== undefined) row[m.c] = v;
+    } catch (e) {
+      throw badRequest(e.message);
+    }
+  }
   return row;
+}
+
+// Números comparados pelo valor (o banco devolve DECIMAL como "0.6800").
+const MEDIDA_POR_COLUNA = new Map(CAMPOS_MEDIDAS.map((m) => [m.c, m]));
+export function igualCampoProduto(c, novo, atual) {
+  const m = MEDIDA_POR_COLUNA.get(c);
+  return m ? igualMedida(m, novo, atual) : String(novo ?? '') === String(atual ?? '');
 }
 
 export async function salvarProduto(usuario, id, body) {
@@ -455,7 +473,7 @@ export async function salvarProduto(usuario, id, body) {
     const produtoId = idPositivo(id, 'Produto');
     const [[atual]] = await conn.query('SELECT * FROM produtos WHERE id = ? FOR UPDATE', [produtoId]);
     if (!atual) throw notFound('Produto não encontrado.');
-    const mudancas = Object.fromEntries(Object.entries(row).filter(([c, v]) => String(v ?? '') !== String(atual[c] ?? '')));
+    const mudancas = Object.fromEntries(Object.entries(row).filter(([c, v]) => !igualCampoProduto(c, v, atual[c])));
     if (Object.keys(mudancas).length) {
       const colunas = Object.keys(mudancas);
       await conn.query(`UPDATE produtos SET ${colunas.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...colunas.map((c) => mudancas[c]), produtoId]);
