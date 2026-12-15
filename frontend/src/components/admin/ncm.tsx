@@ -7,7 +7,11 @@ import { adminApi, fmtNcm, fmtPct, type Ncm } from "@/lib/admin";
 import { BotaoNovo, Busca, Cabecalho, campo, ErroLinha, IconeAcao, rotulo, Selo, useHistorico } from "./comum";
 import { corpoVigencia, formDaVigencia, formNovaVigencia, TabelaVigencias, useConfirmarExclusao, VigenciaModal, type FormVigencia } from "./vigencias";
 
-type FormNcm = { codigo: string; descricao: string; ativo: boolean; existente: boolean };
+// No "Novo NCM" a primeira vigência de IPI já entra junto (alíquota, início e fim). Depois, as vigências
+// seguintes são mantidas na seção do NCM ("Nova vigência de IPI").
+type FormNcm = { codigo: string; descricao: string; ativo: boolean; existente: boolean; aliquota?: string; vigencia_inicio?: string; vigencia_fim?: string };
+const hoje = () => new Date().toLocaleDateString("sv-SE");
+const aliquotaValida = (v?: string) => v != null && v.trim() !== "" && Number.isFinite(Number(v.replace(",", "."))) && Number(v.replace(",", ".")) >= 0;
 
 export function AbaNcm() {
   const qc = useQueryClient();
@@ -24,9 +28,20 @@ export function AbaNcm() {
   const lista = data?.ncm ?? [];
 
   const salvarNcm = useMutation({
-    mutationFn: (f: FormNcm) => adminApi.salvarNcm(f.existente ? f.codigo : null, { codigo: f.codigo, descricao: f.descricao, ativo: f.ativo }),
+    mutationFn: async (f: FormNcm) => {
+      const r = await adminApi.salvarNcm(f.existente ? f.codigo : null, { codigo: f.codigo, descricao: f.descricao, ativo: f.ativo });
+      if (f.existente || !aliquotaValida(f.aliquota)) return { ...r, ipi: false };
+      try {
+        await adminApi.criarIpi(r.ncm.codigo, corpoVigencia({ ...formNovaVigencia(), aliquota: f.aliquota!, vigencia_inicio: f.vigencia_inicio || hoje(), vigencia_fim: f.vigencia_fim ?? "" }));
+        return { ...r, ipi: true };
+      } catch (e) {
+        // O NCM já foi gravado: avisa e deixa a vigência para a seção do NCM.
+        toast.error(`NCM salvo, mas a alíquota não: ${(e as Error).message} Inclua em "Nova vigência de IPI".`, { duration: 10000 });
+        return { ...r, ipi: false };
+      }
+    },
     onSuccess: (r) => {
-      toast.success("NCM salvo.");
+      toast.success(r.ipi ? "NCM e alíquota de IPI salvos." : "NCM salvo.");
       qc.invalidateQueries({ queryKey: ["admin-ncm"] });
       qc.invalidateQueries({ queryKey: ["admin-ipi"] });
       setSelecionado(r.ncm.codigo);
@@ -37,7 +52,7 @@ export function AbaNcm() {
   return (
     <div className="space-y-4">
       <Cabecalho titulo="NCM e IPI por vigência" descricao="Cada NCM guarda o histórico das alíquotas de IPI com início e fim de vigência."
-        acao={<BotaoNovo onClick={() => { salvarNcm.reset(); setFormNcm({ codigo: "", descricao: "", ativo: true, existente: false }); }}>Novo NCM</BotaoNovo>} />
+        acao={<BotaoNovo onClick={() => { salvarNcm.reset(); setFormNcm({ codigo: "", descricao: "", ativo: true, existente: false, aliquota: "", vigencia_inicio: hoje(), vigencia_fim: "" }); }}>Novo NCM</BotaoNovo>} />
       <Busca valor={busca} onChange={setBusca} placeholder="Buscar por código ou descrição do NCM" />
       {error && <ErroLinha mensagem={(error as Error).message} />}
       <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
@@ -67,7 +82,9 @@ export function AbaNcm() {
         <Modal titulo={formNcm.existente ? "Editar NCM" : "Novo NCM"} onClose={() => setFormNcm(null)} aviso={salvarNcm.error ? (salvarNcm.error as Error).message : null}
           rodape={<>
             <Botao onClick={() => setFormNcm(null)}>Cancelar</Botao>
-            <Botao primario disabled={salvarNcm.isPending || formNcm.codigo.replace(/\D/g, "").length !== 8 || !formNcm.descricao.trim()}
+            <Botao primario disabled={salvarNcm.isPending || formNcm.codigo.replace(/\D/g, "").length !== 8 || !formNcm.descricao.trim()
+              || (!formNcm.existente && (!aliquotaValida(formNcm.aliquota) || !formNcm.vigencia_inicio
+                || Boolean(formNcm.vigencia_fim && formNcm.vigencia_fim < formNcm.vigencia_inicio)))}
               onClick={() => !salvarNcm.isPending && salvarNcm.mutate(formNcm)}>{salvarNcm.isPending ? "Salvando..." : "Salvar"}</Botao>
           </>}>
           <label className="block"><span className={rotulo}>Código (8 dígitos) *</span>
@@ -75,6 +92,17 @@ export function AbaNcm() {
               onChange={(e) => setFormNcm({ ...formNcm, codigo: e.target.value })} /></label>
           <label className="block"><span className={rotulo}>Descrição *</span>
             <textarea className={`${campo} min-h-20`} maxLength={255} value={formNcm.descricao} onChange={(e) => setFormNcm({ ...formNcm, descricao: e.target.value })} /></label>
+          {!formNcm.existente && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="block"><span className={rotulo}>Alíquota de IPI (%) *</span>
+                <input className={campo} inputMode="decimal" placeholder="0,00" value={formNcm.aliquota ?? ""} onChange={(e) => setFormNcm({ ...formNcm, aliquota: e.target.value })} /></label>
+              <label className="block"><span className={rotulo}>Início da vigência *</span>
+                <input className={campo} type="date" value={formNcm.vigencia_inicio ?? ""} onChange={(e) => setFormNcm({ ...formNcm, vigencia_inicio: e.target.value })} /></label>
+              <label className="block"><span className={rotulo}>Fim da vigência</span>
+                <input className={campo} type="date" min={formNcm.vigencia_inicio} value={formNcm.vigencia_fim ?? ""} onChange={(e) => setFormNcm({ ...formNcm, vigencia_fim: e.target.value })} /></label>
+              <p className="text-xs text-muted-foreground sm:col-span-3">Sem data de fim, a alíquota vale até uma nova vigência. Alíquotas seguintes: "Nova vigência de IPI", no NCM.</p>
+            </div>
+          )}
           <label className="flex items-center gap-2">
             <input type="checkbox" className="h-5 w-5 accent-primary" checked={formNcm.ativo} onChange={(e) => setFormNcm({ ...formNcm, ativo: e.target.checked })} />
             <span className="text-sm">NCM ativo (inativo não aparece para novos produtos)</span>
