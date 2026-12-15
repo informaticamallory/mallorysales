@@ -34,7 +34,7 @@ function conteudo(p, usuario, mensagem) {
   const linhas = [
     mensagem ? `${mensagem}\n` : null,
     `${nomeDocumento(p)} — ${cliente}`,
-    p.cliente?.nome_fantasia && p.cliente.nome_fantasia !== cliente ? `Polo: ${p.cliente.nome_fantasia}` : null,
+    p.cliente?.nome_fantasia && p.cliente.nome_fantasia !== cliente ? `Fantasia: ${p.cliente.nome_fantasia}` : null,
     `Situação: ${ROTULO_STATUS[p.status] ?? p.status}`,
     `Condição de pagamento: ${p.condicao_pagamento ?? '—'}`,
     `Itens: ${p.itens.length} · Total: ${moeda(p.valor_total)}`,

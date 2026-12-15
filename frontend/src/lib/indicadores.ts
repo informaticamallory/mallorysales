@@ -9,7 +9,7 @@ export type Indisponivel = { disponivel: false; motivo: string };
 export type FiltrosPainel = { de: string; ate: string; grupo_id?: string; cliente_id?: string; produto_id?: string; vendedor_id?: string };
 export const CHAVES_FILTRO = ["grupo_id", "cliente_id", "produto_id", "vendedor_id"] as const;
 export type ChaveFiltro = (typeof CHAVES_FILTRO)[number];
-export const ROTULO_FILTRO: Record<ChaveFiltro, string> = { grupo_id: "grupo", cliente_id: "polo", produto_id: "produto", vendedor_id: "representante" };
+export const ROTULO_FILTRO: Record<ChaveFiltro, string> = { grupo_id: "grupo", cliente_id: "cliente", produto_id: "produto", vendedor_id: "representante" };
 
 export type OpcoesFiltros = {
   periodo_padrao: { de: string; ate: string };

@@ -246,7 +246,7 @@ export async function sincronizarPedidoOffline(usuario, body = {}) {
     cliente = await clienteDaCarteira(conn, usuario, body.cliente_id);
   } catch (error) {
     if (error instanceof HttpError && error.statusCode === 404) {
-      throw new HttpError(403, 'Você não tem mais acesso a este cliente/polo. O pedido não foi gravado.', { codigo: 'ACESSO_REVOGADO' });
+      throw new HttpError(403, 'Você não tem mais acesso a este cliente. O pedido não foi gravado.', { codigo: 'ACESSO_REVOGADO' });
     }
     throw error;
   }

@@ -192,7 +192,7 @@ describe('Visão 360° do polo: ranking e histórico da unidade escolhida', () =
     assert.equal((await req('GET', `/api/polos/${ids.cliA1}/visao`, 'com')).status, 200);
     const vazio = (await req('GET', `/api/polos/${ids.cliASemTabela}/visao`, 'rep_a')).data;
     assert.equal(vazio.fontes.crm_primeiro_registro, null);
-    assert.match(vazio.fontes.mensagem, /Nenhum pedido deste polo/);
+    assert.match(vazio.fontes.mensagem, /Nenhum pedido deste cliente/);
   });
 });
 

@@ -101,7 +101,7 @@ function montarMeta(row, real, usuario) {
     produto,
     vendedor_id: row.tipo === 'PRODUTO' ? row.vendedor_id : row.cliente_vendedor_id,
     representante: row.tipo === 'PRODUTO' ? row.vendedor_nome : row.cliente_vendedor_nome,
-    alvo: row.tipo === 'CLIENTE' ? `Polo ${cliente}` : `Produto ${produto}`,
+    alvo: row.tipo === 'CLIENTE' ? `Cliente ${cliente}` : `Produto ${produto}`,
     data_inicio: String(row.data_inicio).slice(0, 10),
     data_fim: String(row.data_fim).slice(0, 10),
     meta: { quantidade: metaQ, valor: metaV, margem_pct: num(row.meta_margem_pct) },
@@ -177,7 +177,7 @@ export async function listarMetas(usuario, sp, { filtros = null } = {}) {
     totais: totaisMetas(metas),
     margem: MARGEM,
     pode_gerir: podeGerirMetas(usuario),
-    regra: 'Realizado = itens dos pedidos que contam (não orçamento; aguardando envio, enviado ao SAP ou confirmado) com data do pedido dentro da vigência da meta. Meta de cliente: pedidos do polo. Meta de produto: pedidos do representante com o produto.',
+    regra: 'Realizado = itens dos pedidos que contam (não orçamento; aguardando envio, enviado ao SAP ou confirmado) com data do pedido dentro da vigência da meta. Meta de cliente: pedidos do cliente. Meta de produto: pedidos do representante com o produto.',
   };
 }
 
@@ -242,7 +242,7 @@ async function dadosMeta(conn, usuario, body) {
   if (tipo === 'CLIENTE') {
     if (idOpcional(body.produto_id, 'Produto')) throw badRequest('Meta de cliente não leva produto. Use uma meta de produto.');
     const clienteId = idOpcional(body.cliente_id, 'Cliente');
-    if (!clienteId) throw badRequest('Informe o cliente (polo) da meta.');
+    if (!clienteId) throw badRequest('Informe o cliente da meta.');
     const cliente = await clienteDaCarteira(conn, usuario, clienteId); // fora da carteira/equipe → 404
     row.cliente_id = cliente.id;
   } else {

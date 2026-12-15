@@ -231,7 +231,7 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
   });
 
   const problemas: string[] = [];
-  if (tipo === "CLIENTE" && !clienteId) problemas.push("Escolha o polo (cliente).");
+  if (tipo === "CLIENTE" && !clienteId) problemas.push("Escolha o cliente.");
   if (tipo === "PRODUTO" && !produtoId) problemas.push("Escolha o produto.");
   if (tipo === "PRODUTO" && !vendedorId) problemas.push("Escolha o representante.");
   if (!inicio || !fim || fim < inicio) problemas.push("Período inválido.");
@@ -240,7 +240,7 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
   if (!objetivos.some((n) => n != null && n > 0)) problemas.push("Informe pelo menos um objetivo: quantidade, valor ou margem.");
 
   return (
-    <Modal titulo={meta ? "Editar meta" : "Nova meta"} subtitulo={meta ? meta.alvo : "Meta por polo (cliente) ou por produto do representante"} onClose={onClose}
+    <Modal titulo={meta ? "Editar meta" : "Nova meta"} subtitulo={meta ? meta.alvo : "Meta por cliente ou por produto do representante"} onClose={onClose}
       aviso={erro}
       rodape={<>
         <Botao onClick={onClose}>Cancelar</Botao>
@@ -252,19 +252,19 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
           {(["CLIENTE", "PRODUTO"] as const).map((t) => (
             <button key={t} type="button" disabled={Boolean(meta)} onClick={() => setTipo(t)} aria-pressed={tipo === t}
               className={`min-h-10 flex-1 rounded-md border px-3 text-sm disabled:cursor-not-allowed ${tipo === t ? "border-primary bg-primary-100 font-medium text-primary-700" : "border-slate-200 text-slate-600"}`}>
-              {t === "CLIENTE" ? "Polo (cliente)" : "Produto / representante"}
+              {t === "CLIENTE" ? "Cliente" : "Produto / representante"}
             </button>
           ))}
         </div>
         {meta && <p className="mt-1 text-xs text-muted-foreground">O tipo não muda. Para trocar, desative esta meta e crie outra.</p>}
       </div>
       {tipo === "CLIENTE" ? (
-        <label className="block"><span className={rotuloCls}>Polo (cliente)</span>
+        <label className="block"><span className={rotuloCls}>Cliente</span>
           <select value={clienteId} onChange={(e) => setClienteId(e.target.value)} className={campo}>
             <option value="">Selecione</option>
             {opcoes.polos.map((p) => <option key={p.id} value={String(p.id)}>{p.nome}{p.cidade ? ` — ${p.cidade}${p.uf ? `/${p.uf}` : ""}` : ""}</option>)}
           </select>
-          <span className="mt-1 block text-xs text-muted-foreground">Conta as vendas do polo no período (pedidos que entram no realizado).</span>
+          <span className="mt-1 block text-xs text-muted-foreground">Conta as vendas do cliente no período (pedidos que entram no realizado).</span>
         </label>
       ) : (
         <>

@@ -112,7 +112,7 @@ export async function lerFiltros(usuario, sp, { conn = getPool() } = {}) {
 export function descreverFiltros(f, { ignorar = [] } = {}) {
   const partes = [];
   if (f.nomes.grupo && !ignorar.includes('grupo_id')) partes.push(`Grupo: ${f.nomes.grupo}`);
-  if (f.nomes.cliente && !ignorar.includes('cliente_id')) partes.push(`Polo: ${f.nomes.cliente}`);
+  if (f.nomes.cliente && !ignorar.includes('cliente_id')) partes.push(`Cliente: ${f.nomes.cliente}`);
   if (f.nomes.produto && !ignorar.includes('produto_id')) partes.push(`Produto: ${f.nomes.produto}`);
   if (f.nomes.representante && !ignorar.includes('vendedor_id')) partes.push(`Representante: ${f.nomes.representante}`);
   return partes;

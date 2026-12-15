@@ -80,7 +80,7 @@ export function PainelFiltros({ filtros, opcoes, onChange, ignorados = [], extra
             {opcoes?.grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
           </select>
         </label>
-        <label className={`text-xs font-medium text-muted-foreground ${marcar("cliente_id")}`}>Polo (cliente){dica("cliente_id")}
+        <label className={`text-xs font-medium text-muted-foreground ${marcar("cliente_id")}`}>Cliente{dica("cliente_id")}
           <select value={filtros.cliente_id ?? ""} onChange={(e) => onChange({ cliente_id: e.target.value || undefined })} className={campo}>
             <option value="">Todos</option>
             {polos.map((p) => <option key={p.id} value={String(p.id)}>{p.nome}{p.cidade ? ` — ${p.cidade}${p.uf ? `/${p.uf}` : ""}` : ""}</option>)}

@@ -29,14 +29,14 @@ export function GruposArvore({ periodo: periodoExterno }: { periodo?: { de: stri
     <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5" aria-labelledby="titulo-grupos">
       <div>
         <h3 id="titulo-grupos" className="font-semibold">Grupos de clientes</h3>
-        <p className="text-sm text-muted-foreground">Grupo → polos (filiais ou unidades) → produtos comprados no período. Abra um polo para ver o ranking e as compras dele.</p>
+        <p className="text-sm text-muted-foreground">Grupo → clientes (filiais ou unidades) → produtos comprados no período. Abra um cliente para ver o ranking e as compras dele.</p>
       </div>
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
         {!periodoExterno && <FiltroPeriodo de={periodo.de} ate={periodo.ate} onChange={setPeriodo} />}
         <div className="relative min-w-0 flex-1">
           <i className="ri-search-line pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar grupo, polo, CNPJ ou cidade" aria-label="Buscar grupo, polo, CNPJ ou cidade"
+          <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar grupo, cliente, CNPJ ou cidade" aria-label="Buscar grupo, cliente, CNPJ ou cidade"
             className="w-full rounded-md border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm shadow-sm focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20" />
         </div>
       </div>
@@ -48,14 +48,14 @@ export function GruposArvore({ periodo: periodoExterno }: { periodo?: { de: stri
       {data && (
         <ul className="space-y-2">
           {data.grupos.length === 0 && data.sem_grupo.polos.length === 0 && (
-            <li className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-sm text-muted-foreground">Nenhum grupo ou polo encontrado.</li>
+            <li className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-sm text-muted-foreground">Nenhum grupo ou cliente encontrado.</li>
           )}
           {data.grupos.map((g) => (
             <NoGrupo key={g.id} grupo={g} aberto={abertos.has(`g${g.id}`) || Boolean(busca)} onAlternar={() => alternar(`g${g.id}`)}
               abertos={abertos} alternar={alternar} abrirPolo={abrirPolo} />
           ))}
           {data.sem_grupo.polos.length > 0 && (
-            <NoGrupo grupo={{ id: 0, nome: "Sem grupo", observacao: "Polos ainda não vinculados a um grupo de clientes (o vínculo é feito na tela Clientes).", ativo: true, polos: data.sem_grupo.polos, totais: data.sem_grupo.totais, pode_editar: false, pode_excluir: false }}
+            <NoGrupo grupo={{ id: 0, nome: "Sem grupo", observacao: "Clientes ainda não vinculados a um grupo de clientes (o vínculo é feito na tela Clientes).", ativo: true, polos: data.sem_grupo.polos, totais: data.sem_grupo.totais, pode_editar: false, pode_excluir: false }}
               aberto={abertos.has("g0") || Boolean(busca)} onAlternar={() => alternar("g0")} abertos={abertos} alternar={alternar} abrirPolo={abrirPolo} />
           )}
         </ul>
@@ -75,14 +75,14 @@ function NoGrupo({ grupo, aberto, onAlternar, abertos, alternar, abrirPolo }: {
         <span className="min-w-0">
           <span className="block break-words font-semibold">{grupo.nome}{!grupo.ativo && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-normal">Inativo</span>}</span>
           <span className="block text-xs text-muted-foreground">
-            {grupo.totais.polos} polo{grupo.totais.polos === 1 ? "" : "s"} · {grupo.totais.compras} compra{grupo.totais.compras === 1 ? "" : "s"} · {fmtMoney(grupo.totais.valor_compras)}
+            {grupo.totais.polos} cliente{grupo.totais.polos === 1 ? "" : "s"} · {grupo.totais.compras} compra{grupo.totais.compras === 1 ? "" : "s"} · {fmtMoney(grupo.totais.valor_compras)}
           </span>
         </span>
       </button>
       {aberto && (
         <ul className="space-y-1.5 border-t border-slate-100 p-2 sm:pl-8">
           {grupo.observacao && <li className="px-2 text-xs text-muted-foreground">{grupo.observacao}</li>}
-          {grupo.polos.length === 0 && <li className="px-2 py-3 text-sm text-muted-foreground">Nenhum polo deste grupo na sua carteira.</li>}
+          {grupo.polos.length === 0 && <li className="px-2 py-3 text-sm text-muted-foreground">Nenhum cliente deste grupo na sua carteira.</li>}
           {grupo.polos.map((p) => (
             <NoPolo key={p.id} polo={p} aberto={abertos.has(`p${p.id}`)} onAlternar={() => alternar(`p${p.id}`)} abrirPolo={abrirPolo} />
           ))}
@@ -117,13 +117,13 @@ function NoPolo({ polo, aberto, onAlternar, abrirPolo }: { polo: PoloArvore; abe
           </span>
         </button>
         <button type="button" onClick={() => abrirPolo(polo.id)} className="ml-auto flex min-h-9 shrink-0 items-center gap-1 rounded-md bg-primary px-3 text-xs font-medium text-white hover:bg-primary-600">
-          Abrir polo <i className="ri-arrow-right-line" />
+          Abrir cliente <i className="ri-arrow-right-line" />
         </button>
       </div>
       {aberto && (
         <div className="border-t border-slate-100 px-3 py-2">
           {polo.produtos.length === 0 ? (
-            <p className="text-xs text-muted-foreground">Nenhuma compra deste polo no período.</p>
+            <p className="text-xs text-muted-foreground">Nenhuma compra deste cliente no período.</p>
           ) : (
             <>
               <p className="mb-1 text-xs font-medium text-muted-foreground">Produtos mais comprados no período</p>

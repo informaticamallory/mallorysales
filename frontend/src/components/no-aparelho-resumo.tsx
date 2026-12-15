@@ -38,7 +38,7 @@ export function NoAparelhoResumo({ de, ate, clienteId, compacto = false }: { de:
       <h3 className="font-semibold"><i className="ri-smartphone-line mr-1" />No aparelho</h3>
       <p className="mt-1 text-sm">{texto}.</p>
       <p className="mt-1 text-xs text-muted-foreground">
-        Lançados sem conexão por esta conta no período{clienteId ? " para o polo filtrado" : ""}{orcamentos ? ` (${orcamentos} orçamento(s) incluído(s))` : ""}.
+        Lançados sem conexão por esta conta no período{clienteId ? " para o cliente filtrado" : ""}{orcamentos ? ` (${orcamentos} orçamento(s) incluído(s))` : ""}.
         Só entram nos indicadores depois de sincronizados e gravados no CRM. Os demais filtros não se aplicam a este bloco.
       </p>
       {lista.length > 0 && <Link to={"/pedidos" as never} className="mt-2 inline-block text-xs font-medium text-primary-700 underline">Sincronizar ou revisar em Pedidos</Link>}

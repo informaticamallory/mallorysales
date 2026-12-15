@@ -63,7 +63,7 @@ export function PoloCompras({ poloId, onAbrirPedido }: { poloId: number; onAbrir
       </div>
 
       {error && <p className="rounded-md bg-rose-50 p-3 text-sm text-rose-700">{(error as Error).message}</p>}
-      {isLoading && <p className="py-8 text-center text-sm text-muted-foreground">Carregando compras do polo...</p>}
+      {isLoading && <p className="py-8 text-center text-sm text-muted-foreground">Carregando compras do cliente...</p>}
 
       {data && (
         <>
@@ -98,7 +98,7 @@ export function PoloCompras({ poloId, onAbrirPedido }: { poloId: number; onAbrir
               </div>
             </div>
             {data.ranking.length === 0 ? (
-              <p className="p-6 text-center text-sm text-muted-foreground">Nenhuma compra deste polo no período.</p>
+              <p className="p-6 text-center text-sm text-muted-foreground">Nenhuma compra deste cliente no período.</p>
             ) : (
               <ol className="divide-y divide-slate-100">
                 {data.ranking.map((r) => {
@@ -129,7 +129,7 @@ export function PoloCompras({ poloId, onAbrirPedido }: { poloId: number; onAbrir
 
           <section className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold">Histórico comercial do polo</h3>
+              <h3 className="text-sm font-semibold">Histórico comercial do cliente</h3>
               <div className="flex flex-wrap gap-1">
                 {(["COMPRA", "PENDENTE", "ORCAMENTO"] as Classe[]).map((k) => (
                   <label key={k} className="flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs">
@@ -148,7 +148,7 @@ export function PoloCompras({ poloId, onAbrirPedido }: { poloId: number; onAbrir
             )}
             {historico.length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-sm text-muted-foreground">
-                {produtoId ? "Este produto não aparece em nenhum documento deste polo no período." : "Nenhum documento deste polo no período."}
+                {produtoId ? "Este produto não aparece em nenhum documento deste cliente no período." : "Nenhum documento deste cliente no período."}
                 <span className="mt-1 block text-xs">Compras feitas fora do CRM não aparecem: a origem desse histórico ainda não foi definida.</span>
               </p>
             ) : (

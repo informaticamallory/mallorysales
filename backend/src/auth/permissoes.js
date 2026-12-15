@@ -6,7 +6,7 @@ export const PERMISSOES = [
   { chave: 'aprovar_pedidos', rotulo: 'Aprovar pedidos', descricao: 'Aprova ou reprova pedidos da equipe que aguardam aprovação.', bases: ['VENDEDOR', 'GERENTE'] },
   { chave: 'gerir_metas', rotulo: 'Cadastrar metas', descricao: 'Cria, altera e desativa metas da equipe.', bases: ['VENDEDOR', 'GERENTE'] },
   { chave: 'filtrar_representante', rotulo: 'Filtrar por representante', descricao: 'Filtra Dashboard, relatórios e pedidos por representante da equipe.', bases: ['VENDEDOR', 'GERENTE'] },
-  { chave: 'gerir_grupos', rotulo: 'Gerir grupos e polos', descricao: 'Cria e altera grupos de clientes e polos.', bases: ['VENDEDOR', 'GERENTE'] },
+  { chave: 'gerir_grupos', rotulo: 'Gerir grupos de clientes', descricao: 'Cria e altera grupos de clientes e coloca clientes nos grupos.', bases: ['VENDEDOR', 'GERENTE'] },
   { chave: 'exportar_relatorios', rotulo: 'Exportar relatórios', descricao: 'Baixa relatórios em Excel e PDF.', bases: ['VENDEDOR', 'GERENTE'] },
 ];
 const CHAVES = new Set(PERMISSOES.map((p) => p.chave));

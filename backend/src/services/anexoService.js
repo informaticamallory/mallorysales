@@ -178,7 +178,7 @@ export function gerarPdfPedido(p) {
 
   const campos = [
     ['Cliente', `${p.cliente?.razao_social ?? p.cliente_nome ?? ''}${p.cliente?.codigo_sap ? ` (SAP ${p.cliente.codigo_sap})` : ''}`],
-    ['Polo / Grupo', `${p.cliente?.nome_fantasia || p.cliente?.razao_social || '—'}${p.cliente?.grupo_nome ? ` / ${p.cliente.grupo_nome}` : ''}`],
+    ['Cliente / Grupo', `${p.cliente?.nome_fantasia || p.cliente?.razao_social || '—'}${p.cliente?.grupo_nome ? ` / ${p.cliente.grupo_nome}` : ''}`],
     ['CNPJ / Cidade', `${p.cliente?.cnpj ?? '—'}   ${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).join('/')}`],
     ['Representante', p.vendedor ?? '—'],
     ['Tabela de preço', p.tabela_preco ?? '—'],

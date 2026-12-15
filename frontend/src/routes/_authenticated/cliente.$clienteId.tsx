@@ -15,9 +15,9 @@ export const Route = createFileRoute("/_authenticated/cliente/$clienteId")({
   component: FichaClientePage,
 });
 
-// Etapa 2: a ficha é a Visão 360° do polo. "Compras do polo" traz o ranking de produtos e o histórico da unidade.
+// Etapa 2: a ficha é a Visão 360° do cliente (polo). "Compras do cliente" traz o ranking de produtos e o histórico da unidade.
 const ABAS = [
-  { chave: "compras", label: "Compras do polo" },
+  { chave: "compras", label: "Compras do cliente" },
   { chave: "historico", label: "Atendimentos" },
   { chave: "pedidos", label: "Pedidos e orçamentos" },
   { chave: "anexos", label: "Anexos" },
@@ -85,7 +85,7 @@ function FichaClientePage() {
               <p className="mt-0.5 text-xs">
                 <i className="ri-node-tree" /> {c.grupo_nome
                   ? <Link to="/dashboard" className="text-primary-700 underline" title="Ver a árvore de grupos no Dashboard">Grupo: {c.grupo_nome}</Link>
-                  : <span className="text-muted-foreground">Polo sem grupo de clientes</span>}
+                  : <span className="text-muted-foreground">Cliente sem grupo</span>}
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {!c.ativo && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs">Inativo</span>}

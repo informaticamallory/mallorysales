@@ -112,8 +112,8 @@ export async function visaoPolo(usuario, poloId, searchParams) {
       ultima_compra_sap: polo.ultima_compra_sap ?? null,
       historico_anterior: 'NAO_DEFINIDO',
       mensagem: fonte.primeiro
-        ? `O CRM tem registros deste polo desde ${String(fonte.primeiro).split('-').reverse().join('/')}. Compras anteriores, feitas fora do CRM, ainda não têm origem definida e não aparecem aqui.`
-        : 'Nenhum pedido deste polo foi registrado no CRM. Compras feitas fora do CRM ainda não têm origem definida e não aparecem aqui.',
+        ? `O CRM tem registros deste cliente desde ${String(fonte.primeiro).split('-').reverse().join('/')}. Compras anteriores, feitas fora do CRM, ainda não têm origem definida e não aparecem aqui.`
+        : 'Nenhum pedido deste cliente foi registrado no CRM. Compras feitas fora do CRM ainda não têm origem definida e não aparecem aqui.',
     },
   };
 }

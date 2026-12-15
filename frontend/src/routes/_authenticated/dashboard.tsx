@@ -226,7 +226,7 @@ function AbaClientes({ filtros }: { filtros: FiltrosPainel }) {
     <div className="space-y-4">
       <Erro erro={error} />
       <Cards>
-        <Card rotulo="Polos compradores" valor={t ? String(t.polos) : "—"} destaque />
+        <Card rotulo="Clientes compradores" valor={t ? String(t.polos) : "—"} destaque />
         <Card rotulo="Grupos" valor={data ? String(data.grupos.length) : "—"} detalhe="Inclui “Sem grupo” quando houver" />
         <Card rotulo="Pedidos que contam" valor={t ? String(t.pedidos) : "—"} />
         <Card rotulo="Valor em pedidos" valor={t ? fmtMoney(t.valor) : "—"} />
@@ -234,10 +234,10 @@ function AbaClientes({ filtros }: { filtros: FiltrosPainel }) {
       <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5" role="group" aria-label="Agrupar por">
         {(["polo", "grupo"] as const).map((v) => (
           <button key={v} type="button" onClick={() => setVisao(v)} aria-pressed={visao === v}
-            className={`rounded px-3 py-1.5 text-sm ${visao === v ? "bg-primary text-white" : "text-slate-600 hover:bg-slate-50"}`}>Por {v}</button>
+            className={`rounded px-3 py-1.5 text-sm ${visao === v ? "bg-primary text-white" : "text-slate-600 hover:bg-slate-50"}`}>Por {v === "polo" ? "cliente" : "grupo"}</button>
         ))}
       </div>
-      <Grafico titulo={`Valor em pedidos por ${visao} (top 10)`} subtitulo={visao === "polo" ? "Clique num polo para abrir a Visão 360°." : undefined}
+      <Grafico titulo={`Valor em pedidos por ${visao === "polo" ? "cliente" : "grupo"} (top 10)`} subtitulo={visao === "polo" ? "Clique num cliente para abrir a Visão 360°." : undefined}
         carregando={isLoading && !data} vazio={grafico.length === 0}>
         <BarChart data={grafico} layout="vertical" margin={{ top: 0, right: 24, left: 8, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
@@ -252,8 +252,8 @@ function AbaClientes({ filtros }: { filtros: FiltrosPainel }) {
         <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-slate-50/80 text-xs uppercase text-slate-500">
             <tr>
-              <th className="px-3 py-2 text-left">{visao === "polo" ? "Polo" : "Grupo"}</th>
-              <th className="px-3 py-2 text-left">{visao === "polo" ? "Grupo / representante" : "Polos"}</th>
+              <th className="px-3 py-2 text-left">{visao === "polo" ? "Cliente" : "Grupo"}</th>
+              <th className="px-3 py-2 text-left">{visao === "polo" ? "Grupo / representante" : "Clientes"}</th>
               <th className="px-3 py-2 text-right">Pedidos</th><th className="px-3 py-2 text-right">Quantidade</th><th className="px-3 py-2 text-right">Valor</th>
             </tr>
           </thead>
@@ -276,7 +276,7 @@ function AbaClientes({ filtros }: { filtros: FiltrosPainel }) {
         </table>
       </section>
       <div className="space-y-1">
-        <p className="text-xs text-muted-foreground"><i className="ri-information-line mr-1" />Árvore Grupo → Polo → produtos (Etapa 2): usa só o período do filtro; grupo, polo, produto e representante não se aplicam a ela.</p>
+        <p className="text-xs text-muted-foreground"><i className="ri-information-line mr-1" />Árvore Grupo → Cliente → produtos (Etapa 2): usa só o período do filtro; grupo, cliente, produto e representante não se aplicam a ela.</p>
         <GruposArvore periodo={{ de: filtros.de, ate: filtros.ate }} />
       </div>
     </div>

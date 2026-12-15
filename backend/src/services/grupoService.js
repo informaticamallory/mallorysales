@@ -50,7 +50,7 @@ const podeGerir = (u) => pode(u, 'gerir_grupos');
 
 function exigirGestor(usuario) {
   if (!podeGerir(usuario)) {
-    throw forbidden('Criar e editar grupos e vincular polos é feito pelo Comercial ou pelo Admin.');
+    throw forbidden('Criar e editar grupos e vincular clientes é feito pelo Comercial ou pelo Admin.');
   }
 }
 
@@ -225,7 +225,7 @@ export async function alterarGrupo(usuario, grupoId, body) {
   return withTransaction(async (conn) => {
     const atual = await grupoVisivel(conn, usuario, grupoId, { paraAtualizar: true });
     if (!(await todosPolosNaCarteira(conn, usuario, atual.id))) {
-      throw forbidden('Este grupo tem polos de outras carteiras. A alteração é feita pelo Admin.');
+      throw forbidden('Este grupo tem clientes de outras carteiras. A alteração é feita pelo Admin.');
     }
     const campos = Object.keys(row);
     if (campos.length) {
@@ -245,7 +245,7 @@ export async function excluirGrupo(usuario, grupoId) {
     const g = await grupoVisivel(conn, usuario, grupoId, { paraAtualizar: true });
     if (!usuario.isAdmin && Number(g.criado_por) !== Number(usuario.id)) throw forbidden('Só quem criou o grupo ou o Admin pode excluí-lo.');
     const [[n]] = await conn.query('SELECT COUNT(*) AS n FROM clientes WHERE grupo_id = ?', [g.id]);
-    if (n.n > 0) throw conflict('O grupo ainda tem polos. Desvincule os polos ou inative o grupo.');
+    if (n.n > 0) throw conflict('O grupo ainda tem clientes. Desvincule os clientes ou inative o grupo.');
     await conn.query('DELETE FROM grupos_clientes WHERE id = ?', [g.id]);
     await registrarEvento(conn, usuario, 'grupo_cliente', g.id, 'EXCLUIDO', { nome: g.nome }, null);
     return { ok: true };

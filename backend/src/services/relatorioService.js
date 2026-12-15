@@ -45,7 +45,7 @@ const RELATORIOS = {
     colunas: [
       { chave: 'numero', titulo: 'Nº', tipo: 'texto', largura: 14, peso: 1.1 },
       { chave: 'data', titulo: 'Data', tipo: 'data', largura: 11, peso: 0.9 },
-      { chave: 'cliente', titulo: 'Cliente / polo', tipo: 'texto', largura: 40, peso: 3.2 },
+      { chave: 'cliente', titulo: 'Cliente', tipo: 'texto', largura: 40, peso: 3.2 },
       { chave: 'grupo', titulo: 'Grupo', tipo: 'texto', largura: 22, peso: 1.6 },
       { chave: 'representante', titulo: 'Representante', tipo: 'texto', largura: 22, peso: 1.6 },
       { chave: 'situacao', titulo: 'Situação', tipo: 'texto', largura: 22, peso: 1.6 },
@@ -104,12 +104,12 @@ const RELATORIOS = {
   },
 
   clientes: {
-    titulo: 'Relatório de clientes (por polo)',
+    titulo: 'Relatório de clientes',
     aba: 'Clientes',
     ignorar: [],
     colunas: [
       { chave: 'grupo', titulo: 'Grupo', tipo: 'texto', largura: 24, peso: 1.8 },
-      { chave: 'polo', titulo: 'Polo', tipo: 'texto', largura: 34, peso: 2.6 },
+      { chave: 'polo', titulo: 'Cliente', tipo: 'texto', largura: 34, peso: 2.6 },
       { chave: 'cnpj', titulo: 'CNPJ', tipo: 'texto', largura: 20, peso: 1.4 },
       { chave: 'cidade', titulo: 'Cidade/UF', tipo: 'texto', largura: 20, peso: 1.4 },
       { chave: 'representante', titulo: 'Representante', tipo: 'texto', largura: 22, peso: 1.6 },
@@ -117,7 +117,7 @@ const RELATORIOS = {
       { chave: 'quantidade', titulo: 'Quantidade', tipo: 'numero', largura: 13, peso: 1 },
       { chave: 'valor', titulo: 'Valor (R$)', tipo: 'moeda', largura: 16, peso: 1.2 },
     ],
-    avisos: () => [REGRA_REALIZADO, 'Lista só os polos com pedidos que contam no período.', VALOR_FATURADO.motivo, `Margem: indisponível — ${MARGEM.motivo}`],
+    avisos: () => [REGRA_REALIZADO, 'Lista só os clientes com pedidos que contam no período.', VALOR_FATURADO.motivo, `Margem: indisponível — ${MARGEM.motivo}`],
     async consultar(usuario, f, _sp, { offset, limit }) {
       const pool = getPool();
       const base = fromRealizado(usuario, f, { joins: JOIN_EXIBICAO_POLO });
@@ -131,7 +131,7 @@ const RELATORIOS = {
         linhas = rows.map(linhaPolo).map((p) => ({ ...p, cidade: [p.cidade, p.uf].filter(Boolean).join('/'), cnpj: p.cnpj ?? '' }));
       }
       const totais = { registros: total, pedidos: Number(t.pedidos), quantidade: round3(t.quantidade), valor: round2(t.valor) };
-      return { total, linhas, totais, linha_total: { grupo: 'TOTAL', polo: `${total} polo(s)`, pedidos: totais.pedidos, quantidade: totais.quantidade, valor: totais.valor }, notas_totais: [] };
+      return { total, linhas, totais, linha_total: { grupo: 'TOTAL', polo: `${total} cliente(s)`, pedidos: totais.pedidos, quantidade: totais.quantidade, valor: totais.valor }, notas_totais: [] };
     },
   },
 
@@ -192,7 +192,7 @@ const RELATORIOS = {
       { chave: 'margem', titulo: 'Margem realizada', tipo: 'texto', largura: 14, peso: 0.9 },
     ],
     avisos: () => [
-      'Realizado = itens dos pedidos que contam (não orçamento; aguardando envio, enviado ao SAP ou confirmado) com data do pedido dentro da vigência de cada meta. Meta de cliente: pedidos do polo. Meta de produto: pedidos do representante com o produto.',
+      'Realizado = itens dos pedidos que contam (não orçamento; aguardando envio, enviado ao SAP ou confirmado) com data do pedido dentro da vigência de cada meta. Meta de cliente: pedidos do cliente. Meta de produto: pedidos do representante com o produto.',
       'Saldo = meta − realizado. % = realizado / meta.',
       `Margem: indisponível — ${MARGEM.motivo}`,
       'Período do filtro: lista as metas cuja vigência intercepta o período.',
@@ -262,7 +262,7 @@ function cabecalho(usuario, def, f, ignorados) {
   return {
     titulo: `${def.titulo} — período ${dataBr(f.de)} a ${dataBr(f.ate)}`,
     filtros: `Filtros: ${filtros.length ? filtros.join('; ') : 'nenhum (todos os registros que você pode ver)'}`
-      + (ignorados.length ? ` | Não se aplica a este relatório: ${ignorados.map((k) => ({ produto_id: 'produto', grupo_id: 'grupo', cliente_id: 'polo', vendedor_id: 'representante' }[k])).join(', ')}` : ''),
+      + (ignorados.length ? ` | Não se aplica a este relatório: ${ignorados.map((k) => ({ produto_id: 'produto', grupo_id: 'grupo', cliente_id: 'cliente', vendedor_id: 'representante' }[k])).join(', ')}` : ''),
     gerado: `Gerado por ${usuario.nome ?? usuario.login} (${usuario.perfilRotulo ?? usuario.perfil}) em ${dataBr(agora.slice(0, 10))} ${agora.slice(11, 16)}`,
   };
 }

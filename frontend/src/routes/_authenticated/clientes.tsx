@@ -245,7 +245,7 @@ function ClientesPage() {
   const vincular = useMutation({
     mutationFn: ({ polo, grupo }: { polo: number; grupo: number | null }) => gruposApi.vincularPolo(polo, grupo),
     onSuccess: (r) => {
-      toast.success(r.grupo_id ? "Polo vinculado ao grupo." : "Polo retirado do grupo.");
+      toast.success(r.grupo_id ? "Cliente vinculado ao grupo." : "Cliente retirado do grupo.");
       qc.invalidateQueries({ queryKey: ["clientes"] });
       qc.invalidateQueries({ queryKey: ["grupos-arvore"] });
     },
@@ -385,7 +385,7 @@ function ClientesPage() {
                           <button onClick={() => setViewing(c)} className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-primary" title="Visualizar">
                             <i className="ri-eye-line" />
                           </button>
-                          <Link to="/cliente/$clienteId" params={{ clienteId: String(c.id) }} search={{ aba: "compras" } as never} className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-primary" title="Visão 360° do polo">
+                          <Link to="/cliente/$clienteId" params={{ clienteId: String(c.id) }} search={{ aba: "compras" } as never} className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-primary" title="Visão 360° do cliente">
                             <i className="ri-pie-chart-line" />
                           </Link>
                           <button onClick={() => abrirModal(c)} className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-primary" title="Editar">
@@ -820,7 +820,7 @@ function ClienteModal({
           {/* Sem grupo cadastrado não há o que escolher: o campo só aparece quando existe grupo (ou o cliente já tem um). */}
           {(grupos.some((g) => g.ativo) || grupoId != null || nomeGrupo) && (
           <div className="rounded-lg border border-border p-3">
-            <label className="block text-xs font-medium text-muted-foreground">Grupo de clientes (o cliente é um polo: filial ou unidade do grupo)
+            <label className="block text-xs font-medium text-muted-foreground">Grupo de clientes (filial ou unidade do grupo)
               {podeVincular ? (
                 <select value={grupoId ?? ""} onChange={(e) => setGrupoId(e.target.value ? Number(e.target.value) : null)}
                   className="mt-1 block w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground md:w-96">

@@ -29,7 +29,7 @@ export function GruposGestaoModal({ grupos, onClose }: { grupos: GrupoArvore[]; 
   });
 
   return (
-    <Modal titulo="Grupos de clientes" subtitulo="Um grupo reúne os polos (filiais ou unidades) do mesmo cliente." onClose={onClose}
+    <Modal titulo="Grupos de clientes" subtitulo="Um grupo reúne os clientes (filiais ou unidades) da mesma empresa." onClose={onClose}
       rodape={<Botao onClick={onClose}>Fechar</Botao>}>
       <div className="space-y-3">
         {editando ? (
@@ -58,7 +58,7 @@ export function GruposGestaoModal({ grupos, onClose }: { grupos: GrupoArvore[]; 
             <li key={g.id} className="flex flex-wrap items-center gap-2 p-2.5 text-sm">
               <div className="min-w-0 flex-1">
                 <p className="break-words font-medium">{g.nome}{!g.ativo && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-normal">Inativo</span>}</p>
-                <p className="text-xs text-muted-foreground">{g.totais.polos} polo{g.totais.polos === 1 ? "" : "s"} na sua carteira{g.observacao ? ` · ${g.observacao}` : ""}</p>
+                <p className="text-xs text-muted-foreground">{g.totais.polos} cliente{g.totais.polos === 1 ? "" : "s"} na sua carteira{g.observacao ? ` · ${g.observacao}` : ""}</p>
               </div>
               {g.pode_editar && (
                 <button type="button" onClick={() => setEditando({ id: g.id, nome: g.nome, observacao: g.observacao ?? "" })}
@@ -77,7 +77,7 @@ export function GruposGestaoModal({ grupos, onClose }: { grupos: GrupoArvore[]; 
             </li>
           ))}
         </ul>
-        <p className="text-xs text-muted-foreground">Para colocar um polo num grupo, escolha o grupo na coluna "Grupo" da lista de clientes (ou no cadastro do cliente). Só grupos sem polos podem ser excluídos.</p>
+        <p className="text-xs text-muted-foreground">Para colocar um cliente num grupo, escolha o grupo na coluna "Grupo" da lista de clientes (ou no cadastro do cliente). Só grupos sem clientes podem ser excluídos.</p>
       </div>
     </Modal>
   );

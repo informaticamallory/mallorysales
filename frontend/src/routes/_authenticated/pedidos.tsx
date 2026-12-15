@@ -495,7 +495,7 @@ function PedidosPage() {
               {opcoesFiltro?.grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
             </select>
           </label>
-          <label className="col-span-2 text-xs font-medium text-muted-foreground">Cliente / polo
+          <label className="col-span-2 text-xs font-medium text-muted-foreground">Cliente
             <select value={busca2.cliente_id ?? ""} onChange={(e) => setFiltroServidor({ cliente_id: e.target.value })} className={filtroCls}>
               <option value="">Todos</option>
               {clientesDoGrupo.map((c) => <option key={c.id} value={String(c.id)}>{c.razao_social ?? c.nome}{c.nome_fantasia && c.nome_fantasia !== c.razao_social ? ` — ${c.nome_fantasia}` : ""}</option>)}
@@ -543,7 +543,7 @@ function PedidosPage() {
             <thead className="bg-slate-50/80 text-xs text-slate-500 uppercase">
               <tr>
                 <th className="text-left px-4 py-3">Nº</th>
-                <th className="text-left px-4 py-3">Cliente / polo</th>
+                <th className="text-left px-4 py-3">Cliente</th>
                 <th className="text-left px-4 py-3">Representante</th>
                 <th className="text-left px-4 py-3">Data</th>
                 <th className="text-left px-4 py-3">Situação</th>
@@ -834,7 +834,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
   const dados: [string, React.ReactNode][] = [
     [orc ? "Orçamento" : "Pedido", `${pedidoNumero(p)}`],
     ["Cliente", <Link key="c" to={`/cliente/${p.cliente_id}`} className="text-primary-700 underline">{p.cliente?.razao_social ?? p.cliente_nome ?? "—"}</Link>],
-    ["Polo / Grupo", `${p.cliente?.nome_fantasia || p.cliente?.razao_social || "—"}${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).length ? ` (${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).join("/")})` : ""} · ${p.cliente?.grupo_nome ? `Grupo ${p.cliente.grupo_nome}` : "sem grupo"}`],
+    ["Cliente / Grupo", `${p.cliente?.nome_fantasia || p.cliente?.razao_social || "—"}${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).length ? ` (${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).join("/")})` : ""} · ${p.cliente?.grupo_nome ? `Grupo ${p.cliente.grupo_nome}` : "sem grupo"}`],
     ["Situação no CRM", status.label],
     ["Número SAP", p.numero_sap ?? "—"],
     ["Condição de pagamento", p.condicao_pagamento ?? "—"],
@@ -1370,7 +1370,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                 </select>
               </label>
             )}
-            <label className="relative xl:col-span-2"><span className="text-sm font-medium text-muted-foreground">Cliente / polo</span>
+            <label className="relative xl:col-span-2"><span className="text-sm font-medium text-muted-foreground">Cliente</span>
               <input
                 value={clienteBusca}
                 disabled={clienteFixo}
@@ -1390,7 +1390,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                       <button key={cliente.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => selectCliente(cliente)} className="block w-full px-4 py-3 text-left text-sm hover:bg-slate-50 focus:bg-slate-50 focus:outline-none">
                         <span className="block font-medium text-slate-900">{cliente.razao_social ?? cliente.nome_fantasia ?? cliente.nome}</span>
                         <span className="block text-xs text-muted-foreground">
-                          {[cliente.nome_fantasia && cliente.nome_fantasia !== cliente.razao_social ? `Polo ${cliente.nome_fantasia}` : null, cliente.cnpj ?? cliente.documento, nomeGrupo(cliente.grupo_id) ? `Grupo ${nomeGrupo(cliente.grupo_id)}` : null].filter(Boolean).join(" · ") || "Sem dados adicionais"}
+                          {[cliente.nome_fantasia && cliente.nome_fantasia !== cliente.razao_social ? `Fantasia: ${cliente.nome_fantasia}` : null, cliente.cnpj ?? cliente.documento, nomeGrupo(cliente.grupo_id) ? `Grupo ${nomeGrupo(cliente.grupo_id)}` : null].filter(Boolean).join(" · ") || "Sem dados adicionais"}
                         </span>
                       </button>
                     ))

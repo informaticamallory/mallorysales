@@ -12,7 +12,7 @@ import { dataBr, fmtNum, fmtPct, relatoriosApi, useFiltrosNaUrl, type ColunaRela
 const POR_PAGINA = 50;
 const campo = "mt-1 block w-full rounded-md border border-slate-200 bg-white px-2 py-2 text-sm text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20";
 const TITULO: Record<TipoRelatorio, string> = {
-  pedidos: "Relatório de pedidos", clientes: "Relatório de clientes (por polo)", produtos: "Relatório de produtos", metas: "Relatório de metas",
+  pedidos: "Relatório de pedidos", clientes: "Relatório de clientes", produtos: "Relatório de produtos", metas: "Relatório de metas",
 };
 const SITUACOES = [
   { valor: "", label: "Todas" },
