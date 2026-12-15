@@ -225,15 +225,17 @@ describe('NCM e IPI por vigência', () => {
 });
 
 describe('Alíquotas de CBS e IBS', () => {
-  test('CBS geral, IBS geral e CBS por NCM são chaves independentes', async () => {
+  test('CBS geral, IBS Estadual, IBS Municipal e CBS por NCM são chaves independentes', async () => {
     assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'CBS', aliquota: 0.9, vigencia_inicio: '2026-01-01' })).status, 201);
-    assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'IBS', aliquota: 0.1, vigencia_inicio: '2026-01-01' })).status, 201);
+    assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'IBS', aliquota: 0.1, vigencia_inicio: '2026-01-01' })).status, 400, 'IBS sem esfera não é mais aceito');
+    assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'IBS_UF', aliquota: 0.1, vigencia_inicio: '2026-01-01' })).status, 201);
+    assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'IBS_MUN', aliquota: 0.05, vigencia_inicio: '2026-01-01' })).status, 201);
     assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'CBS', ncm_codigo: '84713012', aliquota: 0.5, vigencia_inicio: '2026-01-01' })).status, 201);
     assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'CBS', aliquota: 1, vigencia_inicio: '2026-06-01', vigencia_fim: '2026-06-30' })).status, 409, 'vigência com fim dentro de uma vigência aberta: sobreposição, não encerra a aberta');
     assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'ICMS', aliquota: 1, vigencia_inicio: '2026-01-01' })).status, 400);
-    assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'IBS', aliquota: 0.12345, vigencia_inicio: '2026-01-01' })).status, 400);
+    assert.equal((await req('POST', '/api/admin/cbs-ibs', 'adm', { tributo: 'IBS_UF', aliquota: 0.12345, vigencia_inicio: '2026-01-01' })).status, 400);
     const vig = (await req('GET', '/api/admin/cbs-ibs?situacao=VIGENTE', 'adm')).data.aliquotas;
-    assert.deepEqual(vig.map((a) => [a.tributo, a.ncm_codigo, a.aliquota]), [['CBS', null, 0.9], ['CBS', '84713012', 0.5], ['IBS', null, 0.1]]);
+    assert.deepEqual(vig.map((a) => [a.tributo, a.ncm_codigo, a.aliquota]), [['CBS', null, 0.9], ['CBS', '84713012', 0.5], ['IBS_UF', null, 0.1], ['IBS_MUN', null, 0.05]]);
   });
 });
 

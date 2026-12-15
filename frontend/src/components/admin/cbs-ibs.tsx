@@ -3,11 +3,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { adminApi, fmtNcm, type Vigencia } from "@/lib/admin";
+import { adminApi, fmtNcm, type Vigencia, rotuloTributo, type Tributo } from "@/lib/admin";
 import { BotaoNovo, Cabecalho, campo, ErroLinha, rotulo, useHistorico } from "./comum";
 import { corpoVigencia, formDaVigencia, formNovaVigencia, TabelaVigencias, useConfirmarExclusao, VigenciaModal, type FormVigencia } from "./vigencias";
 
-type Form = FormVigencia & { tributo: "CBS" | "IBS"; ncm_codigo: string };
+type Form = FormVigencia & { tributo: Tributo; ncm_codigo: string };
 
 export function AbaCbsIbs() {
   const qc = useQueryClient();
@@ -35,7 +35,7 @@ export function AbaCbsIbs() {
     onSuccess: () => { toast.success("Vigência futura excluída."); qc.invalidateQueries({ queryKey: ["admin-cbs-ibs"] }); },
     onError: (e: Error) => toast.error(e.message),
   });
-  const alvo = (v: Vigencia) => `${v.tributo} ${v.ncm_codigo ? `NCM ${fmtNcm(v.ncm_codigo)}` : "geral"}`;
+  const alvo = (v: Vigencia) => `${rotuloTributo(v.tributo)} ${v.ncm_codigo ? `NCM ${fmtNcm(v.ncm_codigo)}` : "geral"}`;
 
   return (
     <div className="space-y-4">
@@ -43,7 +43,8 @@ export function AbaCbsIbs() {
         acao={<BotaoNovo onClick={() => { salvar.reset(); setForm({ ...formNovaVigencia(), tributo: "CBS", ncm_codigo: "" }); }}>Nova alíquota</BotaoNovo>} />
       <div className="flex flex-col gap-2 sm:flex-row">
         <select className={`${campo} sm:w-48`} value={tributo} onChange={(e) => setTributo(e.target.value)} aria-label="Tributo">
-          <option value="">CBS e IBS</option><option value="CBS">Só CBS</option><option value="IBS">Só IBS</option>
+          <option value="">CBS e IBS</option><option value="CBS">Só CBS</option><option value="IBS">IBS (Estad. + Munic.)</option>
+          <option value="IBS_UF">Só IBS Estad.</option><option value="IBS_MUN">Só IBS Munic.</option>
         </select>
         <select className={`${campo} sm:w-48`} value={situacao} onChange={(e) => setSituacao(e.target.value)} aria-label="Situação">
           <option value="">Todo o histórico</option><option value="VIGENTE">Vigentes hoje</option>
@@ -51,26 +52,27 @@ export function AbaCbsIbs() {
       </div>
       <p className="rounded-md bg-amber-50 p-3 text-xs text-amber-900">
         Os critérios aprovados pela empresa para CBS e IBS (por exemplo, por UF de destino ou por classificação tributária) e a regra de
-        cálculo no pedido ainda estão pendentes. Por enquanto este cadastro guarda as alíquotas e as vigências; os pedidos não calculam esses tributos.
+        cálculo no pedido ainda estão pendentes. Por enquanto este cadastro guarda as alíquotas e as vigências; os pedidos não calculam esses tributos. O IBS é cadastrado por esfera (IBS Estad. e IBS Munic.); quando o cálculo entrar, o IBS do item será a soma das duas.
       </p>
       {error && <ErroLinha mensagem={(error as Error).message} />}
       <TabelaVigencias vigencias={data?.aliquotas ?? []} carregando={isLoading}
         colunaExtra={{
           titulo: "Tributo / alcance",
-          valor: (v) => <><span className="font-medium">{v.tributo}</span><div className="text-xs text-muted-foreground">{v.ncm_codigo ? `NCM ${fmtNcm(v.ncm_codigo)}` : "Geral (todos os produtos)"}</div></>,
+          valor: (v) => <><span className="font-medium">{rotuloTributo(v.tributo)}</span><div className="text-xs text-muted-foreground">{v.ncm_codigo ? `NCM ${fmtNcm(v.ncm_codigo)}` : "Geral (todos os produtos)"}</div></>,
         }}
         onEditar={(v) => { salvar.reset(); setForm({ ...formDaVigencia(v), tributo: v.tributo ?? "CBS", ncm_codigo: v.ncm_codigo ?? "" }); }}
         onExcluir={(v) => exclusao.pedir({ v, rotulo: alvo(v), excluir: () => excluir.mutate(v.id) })}
         onHistorico={(v) => historico.abrir({ entidade: "cbs_ibs", id: v.id, titulo: alvo(v) })} />
       {form && (
-        <VigenciaModal titulo={form.id ? "Vigência de alíquota" : "Nova alíquota de CBS/IBS"} subtitulo={form.id ? `${form.tributo} ${form.ncm_codigo ? `NCM ${fmtNcm(form.ncm_codigo)}` : "geral"}` : undefined}
+        <VigenciaModal titulo={form.id ? "Vigência de alíquota" : "Nova alíquota de CBS/IBS"} subtitulo={form.id ? `${rotuloTributo(form.tributo)} ${form.ncm_codigo ? `NCM ${fmtNcm(form.ncm_codigo)}` : "geral"}` : undefined}
           form={form} setForm={(f) => setForm(f ? { ...form, ...f } : null)}
           salvando={salvar.isPending} erro={salvar.error ? (salvar.error as Error).message : null} onSalvar={() => !salvar.isPending && salvar.mutate(form)}
           extra={!form.id && (
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block"><span className={rotulo}>Tributo *</span>
                 <select className={campo} value={form.tributo} onChange={(e) => setForm({ ...form, tributo: e.target.value as Form["tributo"] })}>
-                  <option value="CBS">CBS</option><option value="IBS">IBS</option>
+                  <option value="CBS">CBS</option><option value="IBS_UF">IBS Estad. (estadual)</option><option value="IBS_MUN">IBS Munic. (municipal)</option>
+                  {form.tributo === "IBS" && <option value="IBS" disabled>IBS (sem esfera, registro antigo)</option>}
                 </select></label>
               <label className="block"><span className={rotulo}>NCM (vazio = geral)</span>
                 <select className={campo} value={form.ncm_codigo} onChange={(e) => setForm({ ...form, ncm_codigo: e.target.value })}>

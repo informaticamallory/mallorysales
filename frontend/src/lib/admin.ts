@@ -1,6 +1,11 @@
 // Etapa 1 — cadastros exclusivos do Admin. O servidor confere o perfil em todas as rotas.
 import { apiFetch } from "@/integrations/supabase/client";
 
+// IBS tem cadastro separado por esfera (Estadual e Municipal); no cálculo os dois se somam. "IBS" só em registros antigos.
+export type Tributo = "CBS" | "IBS_UF" | "IBS_MUN" | "IBS";
+export const ROTULO_TRIBUTO: Record<Tributo, string> = { CBS: "CBS", IBS_UF: "IBS Estad.", IBS_MUN: "IBS Munic.", IBS: "IBS (sem esfera)" };
+export const rotuloTributo = (t?: string | null) => (t ? ROTULO_TRIBUTO[t as Tributo] ?? t : "—");
+
 export type Usuario = {
   id: number;
   login: string;
@@ -99,7 +104,7 @@ export type Vigencia = {
   observacao: string | null;
   situacao: "VIGENTE" | "FUTURA" | "ENCERRADA";
   atualizado_por_nome?: string | null;
-  tributo?: "CBS" | "IBS";
+  tributo?: Tributo;
   ncm_codigo?: string | null;
   ncm_descricao?: string | null;
 };

@@ -147,7 +147,7 @@ const VIGENCIAS = {
     tabela: 'aliquotas_cbs_ibs',
     entidade: 'cbs_ibs',
     chave: (row) => ({ sql: 'tributo = ? AND ncm_codigo <=> ?', params: [row.tributo, row.ncm_codigo] }),
-    rotulo: (row) => `${row.tributo} ${row.ncm_codigo ? `do NCM ${row.ncm_codigo}` : 'geral'}`,
+    rotulo: (row) => `${ROTULO_TRIBUTO[row.tributo] ?? row.tributo} ${row.ncm_codigo ? `do NCM ${row.ncm_codigo}` : 'geral'}`,
   },
 };
 
@@ -315,7 +315,10 @@ export async function excluirIpi(usuario, id) {
 }
 
 // CBS e IBS
-const TRIBUTOS = ['CBS', 'IBS'];
+// IBS: Estadual (IBS_UF) e Municipal (IBS_MUN) têm cadastro próprio; no cálculo, IBS = IBS_UF + IBS_MUN.
+// 'IBS' (sem esfera) só existe em registros antigos: não é aceito em novos cadastros.
+const TRIBUTOS = ['CBS', 'IBS_UF', 'IBS_MUN'];
+const ROTULO_TRIBUTO = { CBS: 'CBS', IBS_UF: 'IBS Estadual', IBS_MUN: 'IBS Municipal', IBS: 'IBS' };
 
 export async function listarCbsIbs(usuario, searchParams) {
   exigirAdmin(usuario);
@@ -324,9 +327,10 @@ export async function listarCbsIbs(usuario, searchParams) {
   const params = [];
   const tributo = texto(searchParams.get('tributo')).toUpperCase();
   if (tributo) {
-    if (!TRIBUTOS.includes(tributo)) throw badRequest('Tributo inválido (use CBS ou IBS).');
-    where.push('a.tributo = ?');
-    params.push(tributo);
+    // "IBS" no filtro traz as duas esferas (e registros antigos sem esfera).
+    if (tributo === 'IBS') where.push("a.tributo IN ('IBS', 'IBS_UF', 'IBS_MUN')");
+    else if (TRIBUTOS.includes(tributo)) { where.push('a.tributo = ?'); params.push(tributo); }
+    else throw badRequest('Tributo inválido (use CBS, IBS_UF ou IBS_MUN).');
   }
   const ncm = texto(searchParams.get('ncm'));
   if (ncm === 'geral') where.push('a.ncm_codigo IS NULL');
@@ -346,7 +350,7 @@ export async function listarCbsIbs(usuario, searchParams) {
 export async function criarCbsIbs(usuario, body) {
   exigirAdmin(usuario);
   const tributo = texto(body.tributo).toUpperCase();
-  if (!TRIBUTOS.includes(tributo)) throw badRequest('Informe o tributo: CBS ou IBS.');
+  if (!TRIBUTOS.includes(tributo)) throw badRequest('Informe o tributo: CBS, IBS Estadual (IBS_UF) ou IBS Municipal (IBS_MUN).');
   const ncm_codigo = normalizarNcm(body.ncm_codigo, { obrigatorio: false });
   if (ncm_codigo) await ncmExistente(getPool(), ncm_codigo);
   return criarVigencia(usuario, VIGENCIAS.cbs_ibs, { tributo, ncm_codigo, ...dadosVigencia(body) });
