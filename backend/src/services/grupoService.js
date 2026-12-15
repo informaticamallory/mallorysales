@@ -96,7 +96,9 @@ export async function arvore(usuario, searchParams) {
   const idsPolos = polos.map((p) => p.id);
 
   const [grupos] = await pool.query(
-    `SELECT g.id, g.nome, g.observacao, g.ativo, g.criado_por FROM grupos_clientes g
+    `SELECT g.id, g.nome, g.observacao, g.ativo, g.criado_por, g.vendedor_id, g.tabela_preco_id,
+            u.nome AS representante_nome, u.codigo_representante_sap AS representante_codigo, t.nome AS tabela_nome
+       FROM grupos_clientes g LEFT JOIN usuarios u ON u.id = g.vendedor_id LEFT JOIN tabelas_preco t ON t.id = g.tabela_preco_id
       ${usuario.visaoTotal ? '' : 'WHERE g.id IN (?) OR g.criado_por = ?'} ORDER BY g.nome`,
     usuario.visaoTotal ? [] : [[...new Set(polos.map((p) => p.grupo_id).filter(Boolean)), 0], usuario.id]);
 
@@ -174,6 +176,8 @@ export async function arvore(usuario, searchParams) {
     const gestor = podeGerir(usuario);
     resultado.push({
       id: g.id, nome: g.nome, observacao: g.observacao, ativo: Boolean(g.ativo),
+      vendedor_id: g.vendedor_id ?? null, representante: g.vendedor_id ? [g.representante_codigo, g.representante_nome].filter(Boolean).join(' - ') : null,
+      tabela_preco_id: g.tabela_preco_id ?? null, tabela_preco: g.tabela_nome ?? null,
       polos: ps, totais: somar(ps),
       pode_editar: usuario.isAdmin || (gestor && (fora.get(g.id) ?? 0) === 0),
       pode_excluir: (usuario.isAdmin || (gestor && Number(g.criado_por) === Number(usuario.id))) && doGrupo.length === 0 && (fora.get(g.id) ?? 0) === 0,
@@ -184,7 +188,7 @@ export async function arvore(usuario, searchParams) {
     periodo: { de, ate },
     grupos: resultado,
     sem_grupo: { polos: semGrupo, totais: somar(semGrupo) },
-    permissoes: { gerir_grupos: podeGerir(usuario), vincular_polos: podeGerir(usuario) },
+    permissoes: { gerir_grupos: podeGerir(usuario), vincular_polos: podeGerir(usuario), definir_carteira_grupo: Boolean(usuario.isAdmin) },
     observacao: 'Compras = pedidos liberados no CRM no período. Pedidos pendentes e orçamentos aparecem à parte. '
       + 'Compras feitas fora do CRM (histórico anterior) ainda não têm origem definida e não aparecem.',
   };
@@ -205,14 +209,67 @@ function dadosGrupo(body, { exigirNome }) {
   return out;
 }
 
+// ─── Representante e tabela padrão do grupo (opção A) ────────────────────────
+// O grupo só preenche o que falta: cliente sem representante/tabela recebe os do grupo e fica marcado
+// (vendedor_pelo_grupo / tabela_pelo_grupo = 1), acompanhando o grupo. Valor definido no próprio cliente
+// (SAP ou Admin) tem prioridade e não é tocado. Só o Admin define esses campos, porque mudam a carteira.
+
+async function dadosCarteiraGrupo(conn, usuario, body, atual = null) {
+  const out = {};
+  for (const c of ['vendedor_id', 'tabela_preco_id']) {
+    if (body[c] === undefined) continue;
+    const v = body[c] === null || body[c] === '' ? null : Number(body[c]);
+    if (v !== null && (!Number.isInteger(v) || v <= 0)) throw badRequest(c === 'vendedor_id' ? 'Representante inválido.' : 'Tabela de preço inválida.');
+    if ((atual?.[c] ?? null) === v) continue;
+    if (!usuario.isAdmin) throw forbidden('O representante e a tabela de preço do grupo são definidos pelo Admin.');
+    if (v !== null && c === 'vendedor_id') {
+      const [[u]] = await conn.query('SELECT id, ativo, codigo_representante_sap FROM usuarios WHERE id = ?', [v]);
+      if (!u || !u.ativo) throw badRequest('Representante não encontrado ou inativo.');
+      if (!u.codigo_representante_sap) throw badRequest('O representante precisa ter código SAP (os pedidos vão com esse código).');
+    }
+    if (v !== null && c === 'tabela_preco_id') {
+      const [[t]] = await conn.query('SELECT id, ativa FROM tabelas_preco WHERE id = ?', [v]);
+      if (!t) throw badRequest('Tabela de preço não encontrada.');
+      if (!t.ativa) throw badRequest('A tabela de preço está inativa.');
+    }
+    out[c] = v;
+  }
+  return out;
+}
+
+// Aplica o representante/tabela do grupo nos clientes dele que estão vazios ou que já seguiam o grupo.
+// clienteId restringe a um cliente (ao vincular). Devolve quantos clientes mudaram.
+export async function aplicarGrupoNosClientes(conn, grupoId, clienteId = null) {
+  const [[g]] = await conn.query('SELECT vendedor_id, tabela_preco_id FROM grupos_clientes WHERE id = ?', [grupoId]);
+  if (!g) return { representante: 0, tabela: 0 };
+  const so = clienteId ? ' AND id = ?' : '';
+  const extra = clienteId ? [clienteId] : [];
+  const [rv] = await conn.query(
+    `UPDATE clientes SET vendedor_id = ?, vendedor_pelo_grupo = ? WHERE grupo_id = ?${so}
+       AND (vendedor_id IS NULL OR vendedor_pelo_grupo = 1) AND NOT (vendedor_id <=> ? AND vendedor_pelo_grupo = ?)`,
+    [g.vendedor_id, g.vendedor_id ? 1 : 0, grupoId, ...extra, g.vendedor_id, g.vendedor_id ? 1 : 0]);
+  const [rt] = await conn.query(
+    `UPDATE clientes SET tabela_preco_id = ?, tabela_pelo_grupo = ? WHERE grupo_id = ?${so}
+       AND (tabela_preco_id IS NULL OR tabela_pelo_grupo = 1) AND NOT (tabela_preco_id <=> ? AND tabela_pelo_grupo = ?)`,
+    [g.tabela_preco_id, g.tabela_preco_id ? 1 : 0, grupoId, ...extra, g.tabela_preco_id, g.tabela_preco_id ? 1 : 0]);
+  return { representante: rv.affectedRows, tabela: rt.affectedRows };
+}
+
+// Cliente que sai do grupo perde o que tinha recebido dele.
+async function soltarDoGrupo(conn, clienteId) {
+  await conn.query('UPDATE clientes SET vendedor_id = NULL, vendedor_pelo_grupo = 0 WHERE id = ? AND vendedor_pelo_grupo = 1', [clienteId]);
+  await conn.query('UPDATE clientes SET tabela_preco_id = NULL, tabela_pelo_grupo = 0 WHERE id = ? AND tabela_pelo_grupo = 1', [clienteId]);
+}
+
 const duplicado = (e) => (e?.code === 'ER_DUP_ENTRY' ? conflict('Já existe um grupo com este nome.') : e);
 
 export async function criarGrupo(usuario, body) {
   exigirGestor(usuario);
-  const row = dadosGrupo(body ?? {}, { exigirNome: true });
+  const base = dadosGrupo(body ?? {}, { exigirNome: true });
   return withTransaction(async (conn) => {
-    const [r] = await conn.query('INSERT INTO grupos_clientes (nome, observacao, ativo, criado_por, atualizado_por) VALUES (?, ?, ?, ?, ?)',
-      [row.nome, row.observacao ?? null, row.ativo ?? 1, usuario.id, usuario.id]).catch((e) => { throw duplicado(e); });
+    const row = { ...base, ...(await dadosCarteiraGrupo(conn, usuario, body ?? {})) };
+    const [r] = await conn.query('INSERT INTO grupos_clientes (nome, observacao, ativo, vendedor_id, tabela_preco_id, criado_por, atualizado_por) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [row.nome, row.observacao ?? null, row.ativo ?? 1, row.vendedor_id ?? null, row.tabela_preco_id ?? null, usuario.id, usuario.id]).catch((e) => { throw duplicado(e); });
     await registrarEvento(conn, usuario, 'grupo_cliente', r.insertId, 'CRIADO', null, row);
     const [[g]] = await conn.query('SELECT * FROM grupos_clientes WHERE id = ?', [r.insertId]);
     return { grupo: g };
@@ -221,9 +278,10 @@ export async function criarGrupo(usuario, body) {
 
 export async function alterarGrupo(usuario, grupoId, body) {
   exigirGestor(usuario);
-  const row = dadosGrupo(body ?? {}, { exigirNome: false });
+  const base = dadosGrupo(body ?? {}, { exigirNome: false });
   return withTransaction(async (conn) => {
     const atual = await grupoVisivel(conn, usuario, grupoId, { paraAtualizar: true });
+    const row = { ...base, ...(await dadosCarteiraGrupo(conn, usuario, body ?? {}, atual)) };
     if (!(await todosPolosNaCarteira(conn, usuario, atual.id))) {
       throw forbidden('Este grupo tem clientes de outras carteiras. A alteração é feita pelo Admin.');
     }
@@ -234,8 +292,9 @@ export async function alterarGrupo(usuario, grupoId, body) {
       const antes = Object.fromEntries(campos.map((c) => [c, atual[c]]));
       await registrarEvento(conn, usuario, 'grupo_cliente', atual.id, 'ALTERADO', antes, row);
     }
+    const aplicados = ('vendedor_id' in row || 'tabela_preco_id' in row) ? await aplicarGrupoNosClientes(conn, atual.id) : { representante: 0, tabela: 0 };
     const [[g]] = await conn.query('SELECT * FROM grupos_clientes WHERE id = ?', [atual.id]);
-    return { grupo: g };
+    return { grupo: g, aplicados };
   });
 }
 
@@ -257,10 +316,21 @@ export async function vincularPolo(usuario, poloId, body) {
   exigirGestor(usuario);
   return withTransaction(async (conn) => {
     const polo = await clienteDaCarteira(conn, usuario, poloId, { paraAtualizar: true });
-    const destino = body?.grupo_id == null || body.grupo_id === '' ? null : (await grupoParaVincular(conn, usuario, body.grupo_id)).id;
+    const destinoGrupo = body?.grupo_id == null || body.grupo_id === '' ? null : await grupoParaVincular(conn, usuario, body.grupo_id);
+    const destino = destinoGrupo?.id ?? null;
     if ((polo.grupo_id ?? null) !== destino) {
+      // Trocar de grupo pode trocar o representante (carteira) do cliente: isso é decisão do Admin.
+      const novoRep = polo.vendedor_pelo_grupo || !polo.vendedor_id ? (destinoGrupo?.vendedor_id ?? null) : polo.vendedor_id;
+      if (!usuario.isAdmin && Number(novoRep ?? 0) !== Number(polo.vendedor_id ?? 0)) {
+        throw forbidden('Esta mudança troca o representante do cliente (vem do grupo). Peça ao Admin.');
+      }
       await conn.query('UPDATE clientes SET grupo_id = ? WHERE id = ?', [destino, polo.id]);
-      await registrarEvento(conn, usuario, 'polo_grupo', polo.id, 'ALTERADO', { grupo_id: polo.grupo_id ?? null }, { grupo_id: destino });
+      await soltarDoGrupo(conn, polo.id);
+      if (destino) await aplicarGrupoNosClientes(conn, destino, polo.id);
+      const [[depois]] = await conn.query('SELECT vendedor_id, tabela_preco_id FROM clientes WHERE id = ?', [polo.id]);
+      await registrarEvento(conn, usuario, 'polo_grupo', polo.id, 'ALTERADO',
+        { grupo_id: polo.grupo_id ?? null, vendedor_id: polo.vendedor_id ?? null, tabela_preco_id: polo.tabela_preco_id ?? null },
+        { grupo_id: destino, vendedor_id: depois.vendedor_id ?? null, tabela_preco_id: depois.tabela_preco_id ?? null });
     }
     return { polo_id: polo.id, grupo_id: destino };
   });

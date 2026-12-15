@@ -235,8 +235,8 @@ function UsuarioModal({ form, setForm, comerciais, perfis, areas, salvando, erro
 }
 
 // Busca por nome, código, cargo ou equipe. Quem divide uma área com o usuário aparece primeiro, como sugestão.
-function SeletorResponsavel({ comerciais, areaIds, valor, onChange }: {
-  comerciais: Usuario[]; areaIds: number[]; valor: number | null; onChange: (id: number | null) => void;
+export function SeletorResponsavel({ comerciais, areaIds, valor, onChange, rotuloLista = "gerente(s)/analista(s)", vazio = "Nenhum Gerente ou Analista ativo cadastrado." }: {
+  comerciais: Usuario[]; areaIds: number[]; valor: number | null; onChange: (id: number | null) => void; rotuloLista?: string; vazio?: string;
 }) {
   const [busca, setBusca] = useState("");
   const [aberto, setAberto] = useState(false);
@@ -268,10 +268,10 @@ function SeletorResponsavel({ comerciais, areaIds, valor, onChange }: {
   }
   return (
     <div className="rounded-xl border border-border">
-      <input className={`${campo} rounded-b-none border-0 border-b`} autoFocus={aberto} placeholder={`Buscar entre ${comerciais.length} gerente(s)/analista(s): nome, código, equipe...`}
+      <input className={`${campo} rounded-b-none border-0 border-b`} autoFocus={aberto} placeholder={`Buscar entre ${comerciais.length} ${rotuloLista}: nome, código, equipe...`}
         value={busca} onChange={(e) => setBusca(e.target.value)} />
       <div className="max-h-48 overflow-auto p-1">
-        {lista.length === 0 && <p className="px-2 py-3 text-xs text-muted-foreground">{comerciais.length ? "Ninguém encontrado." : "Nenhum Gerente ou Analista ativo cadastrado."}</p>}
+        {lista.length === 0 && <p className="px-2 py-3 text-xs text-muted-foreground">{comerciais.length ? "Ninguém encontrado." : vazio}</p>}
         {lista.map((g) => (
           <button type="button" key={g.id} onClick={() => { onChange(g.id); setAberto(false); setBusca(""); }}
             className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-muted ${g.id === valor ? "bg-primary-50" : ""}`}>

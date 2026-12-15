@@ -284,6 +284,7 @@ const GRAVAR = {
       const [[tabela]] = await conn.query('SELECT id FROM tabelas_preco WHERE codigo_sap = ?', [txt(r.tabela_preco)]);
       if (!tabela) throw new Error(`Tabela de preço ${txt(r.tabela_preco)} não cadastrada.`);
       campos.tabela_preco_id = tabela.id;
+      campos.tabela_pelo_grupo = 0;
     }
     if (!vazio(r.condicao_pagamento)) {
       const [[condicao]] = await conn.query('SELECT descricao FROM condicoes_pagamento WHERE codigo_sap = ?', [txt(r.condicao_pagamento)]);
@@ -300,7 +301,7 @@ const GRAVAR = {
       if (!representante) avisos.push(`Representante ${codigoRep} não cadastrado no CRM.`);
     }
 
-    const [[atual]] = await conn.query('SELECT id, vendedor_id FROM clientes WHERE codigo_sap = ? FOR UPDATE', [codigo]);
+    const [[atual]] = await conn.query('SELECT id, vendedor_id, vendedor_pelo_grupo FROM clientes WHERE codigo_sap = ? FOR UPDATE', [codigo]);
     let resultado;
     let clienteId;
     if (!atual) {
@@ -311,8 +312,9 @@ const GRAVAR = {
       resultado = 'INSERIDO';
     } else {
       clienteId = atual.id;
-      if (representante && !atual.vendedor_id) {
+      if (representante && (!atual.vendedor_id || atual.vendedor_pelo_grupo)) {
         campos.vendedor_id = representante.id;
+        campos.vendedor_pelo_grupo = 0;
         avisos.push(`Cliente sem carteira vinculado ao representante ${codigoRep}.`);
       } else if (!atual.vendedor_id) {
         // representante do SAP não existe no CRM (aviso já registrado acima): continua sem carteira

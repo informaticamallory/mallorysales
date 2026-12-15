@@ -15,7 +15,7 @@ import { clienteDaCarteira, filtroCarteiraClientes } from './acesso.js';
 import { registrarEvento } from './adminCadastrosService.js';
 import { TABELAS, selecionarCampos, validarVinculos } from './cadastroService.js';
 import { enfileirarNovoCliente, situacaoAvisosCliente } from './notificacaoService.js';
-import { grupoParaVincular } from './grupoService.js';
+import { aplicarGrupoNosClientes, grupoParaVincular } from './grupoService.js';
 
 export const SITUACOES_CADASTRO = { EM_ANALISE: 'Em análise', PENDENCIA: 'Com pendência', CONCLUIDO: 'Concluído' };
 const digitos = (v) => String(v ?? '').replace(/\D/g, '');
@@ -103,6 +103,8 @@ async function gravarCliente(conn, usuario, row, chave, doc, grupoInformado) {
   const [r] = await conn.query(
     `INSERT INTO clientes (${colunas.map((c) => `\`${c}\``).join(', ')}, cadastro_situacao_em, cadastro_situacao_por)
      VALUES (${colunas.map(() => '?').join(', ')}, NOW(), ?)`, [...colunas.map((c) => row[c]), usuario.id]);
+  // Grupo com representante/tabela padrão preenche o que o cliente novo não tem.
+  if (row.grupo_id) await aplicarGrupoNosClientes(conn, row.grupo_id, r.insertId);
   const avisoCriado = await enfileirarNovoCliente(conn, r.insertId, usuario);
   await registrarEvento(conn, usuario, 'cliente_cadastro', r.insertId, 'CRIADO', null,
     { situacao: 'EM_ANALISE', razao_social: row.razao_social, cnpj: row.cnpj ?? row.documento ?? null, grupo_id: row.grupo_id ?? null });

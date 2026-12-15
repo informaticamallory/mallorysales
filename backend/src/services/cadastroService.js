@@ -185,6 +185,10 @@ export async function atualizar(tabela, usuario, id, body) {
       && !(row.limite_credito == null && atual.limite_credito == null)) {
     row.credito_atualizado_em = null;
   }
+  if (tabela === 'clientes') {
+    if ('vendedor_id' in row && Number(row.vendedor_id ?? 0) !== Number(atual.vendedor_id ?? 0)) row.vendedor_pelo_grupo = 0;
+    if ('tabela_preco_id' in row && Number(row.tabela_preco_id ?? 0) !== Number(atual.tabela_preco_id ?? 0)) row.tabela_pelo_grupo = 0;
+  }
   const colunas = Object.keys(row);
   if (colunas.length) {
     await getPool().query(

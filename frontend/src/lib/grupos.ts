@@ -11,14 +11,15 @@ export type PoloArvore = {
   resumo: Resumo; ultima_compra: string | null; produtos: ProdutoResumo[];
 };
 export type GrupoArvore = {
-  id: number; nome: string; observacao: string | null; ativo: boolean; polos: PoloArvore[];
+  id: number; nome: string; observacao: string | null; ativo: boolean;
+  vendedor_id?: number | null; representante?: string | null; tabela_preco_id?: number | null; tabela_preco?: string | null; polos: PoloArvore[];
   totais: { polos: number; compras: number; valor_compras: number }; pode_editar: boolean; pode_excluir: boolean;
 };
 export type Arvore = {
   periodo: { de: string; ate: string };
   grupos: GrupoArvore[];
   sem_grupo: { polos: PoloArvore[]; totais: GrupoArvore["totais"] };
-  permissoes: { gerir_grupos: boolean; vincular_polos: boolean };
+  permissoes: { gerir_grupos: boolean; vincular_polos: boolean; definir_carteira_grupo?: boolean };
   observacao: string;
 };
 
@@ -81,9 +82,9 @@ const qs = (p: Record<string, string | number | null | undefined>) => {
 
 export const gruposApi = {
   arvore: (p: { de?: string; ate?: string; busca?: string }) => apiFetch<Arvore>(`/api/grupos-clientes/arvore${qs(p)}`),
-  criarGrupo: (body: { nome: string; observacao?: string | null }) => apiFetch<{ grupo: { id: number } }>("/api/grupos-clientes", { method: "POST", body: json(body) }),
-  alterarGrupo: (id: number, body: { nome?: string; observacao?: string | null; ativo?: boolean }) =>
-    apiFetch<{ grupo: { id: number } }>(`/api/grupos-clientes/${id}`, { method: "PATCH", body: json(body) }),
+  criarGrupo: (body: { nome: string; observacao?: string | null; vendedor_id?: number | null; tabela_preco_id?: number | null }) => apiFetch<{ grupo: { id: number } }>("/api/grupos-clientes", { method: "POST", body: json(body) }),
+  alterarGrupo: (id: number, body: { nome?: string; observacao?: string | null; ativo?: boolean; vendedor_id?: number | null; tabela_preco_id?: number | null }) =>
+    apiFetch<{ grupo: { id: number }; aplicados?: { representante: number; tabela: number } }>(`/api/grupos-clientes/${id}`, { method: "PATCH", body: json(body) }),
   excluirGrupo: (id: number) => apiFetch<{ ok: boolean }>(`/api/grupos-clientes/${id}`, { method: "DELETE" }),
   vincularPolo: (poloId: number, grupoId: number | null) =>
     apiFetch<{ polo_id: number; grupo_id: number | null }>(`/api/polos/${poloId}/grupo`, { method: "PUT", body: json({ grupo_id: grupoId }) }),

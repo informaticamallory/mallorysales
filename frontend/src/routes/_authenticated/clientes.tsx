@@ -436,7 +436,7 @@ function ClientesPage() {
 
       {modal && <ClienteModal initial={modal} onClose={() => setModal(null)} onSave={(c, arquivos, grupoId) => save.mutate({ c, arquivos, grupoId })} saving={save.isPending}
         grupos={grupos} podeVincular={podeVincular} nomeGrupo={nomeGrupo(modal.grupo_id)} />}
-      {gerindoGrupos && <GruposGestaoModal grupos={grupos} onClose={() => setGerindoGrupos(false)} />}
+      {gerindoGrupos && <GruposGestaoModal grupos={grupos} podeDefinirCarteira={arvore?.permissoes.definir_carteira_grupo ?? false} onClose={() => setGerindoGrupos(false)} />}
       {viewing && <ClienteViewModal cliente={viewing} onClose={() => setViewing(null)} onEdit={() => { abrirModal(viewing); setViewing(null); }} />}
     </AppLayout>
   );
