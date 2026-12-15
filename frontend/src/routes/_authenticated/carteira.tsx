@@ -58,7 +58,7 @@ function CarteiraPage() {
           />
         </div>
 
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
+        <div className="flex flex-wrap gap-2">
           {FILTROS.map((f) => {
             const n = data?.contadores[f.contador];
             const ativo = filtro === f.chave;

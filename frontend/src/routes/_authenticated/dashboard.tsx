@@ -52,10 +52,10 @@ function DashboardPage() {
           <p className="text-sm text-muted-foreground">Cada aba tem o relatório detalhado logo abaixo do gráfico, com exportação em Excel e PDF.</p>
         </div>
 
-        <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" aria-label="Abas do Dashboard" role="tablist">
+        <nav className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:gap-1" aria-label="Abas do Dashboard" role="tablist">
           {ABAS.map((a) => (
             <button key={a.chave} type="button" role="tab" aria-selected={aba === a.chave} onClick={() => atualizar({ aba: a.chave, ...PARAMS_RELATORIO })}
-              className={`flex shrink-0 items-center gap-1.5 rounded-full border px-4 py-2 text-sm font-medium ${aba === a.chave ? "border-primary bg-primary text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+              className={`flex min-w-0 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-sm font-medium sm:px-4 ${aba === a.chave ? "border-primary bg-primary text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
               <i className={a.icone} />{a.label}
             </button>
           ))}

@@ -41,7 +41,7 @@ export function PainelFiltros({ filtros, opcoes, onChange, ignorados = [], extra
         <span className="text-xs text-muted-foreground">
           <i className="ri-calendar-line mr-1" />{dataBr(filtros.de)} a {dataBr(filtros.ate)}
         </span>
-        <div className="flex gap-1 overflow-x-auto">
+        <div className="flex flex-wrap gap-1">
           {RAPIDOS.map((r) => {
             const p = periodoRapido(r.chave);
             const ativo = p.de === filtros.de && p.ate === filtros.ate;

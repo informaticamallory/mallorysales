@@ -529,10 +529,10 @@ function PedidosPage() {
           </div>
         )}
 
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
+        <div className="flex flex-wrap gap-1.5">
           {FILTROS.map((f) => (
             <button key={f.chave} type="button" onClick={() => setFiltro(f.chave)}
-              className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium ${filtro === f.chave ? "border-primary bg-primary text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+              className={`rounded-full border px-3 py-1.5 text-xs font-medium ${filtro === f.chave ? "border-primary bg-primary text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
               {f.label} ({contagem(f)})
             </button>
           ))}
