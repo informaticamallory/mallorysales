@@ -9,7 +9,7 @@ import { adminApi, type Area, type PerfilAcesso, PERFIS, rotuloPerfil, type Usua
 import { ImportarRepresentantes } from "./importar-representantes";
 import { BotaoNovo, Busca, Cabecalho, campo, ErroLinha, IconeAcao, rotulo, Selo, Tabela, td, th, useHistorico } from "./comum";
 
-type Form = Partial<Usuario> & { password?: string };
+type Form = Partial<Usuario> & { password?: string; exigirTroca?: boolean };
 
 export function AbaRepresentantes() {
   const qc = useQueryClient();
@@ -38,6 +38,7 @@ export function AbaRepresentantes() {
     mutationFn: (f: Form) => adminApi.salvarUsuario(f.id ?? null, {
       login: f.login,
       password: f.password || undefined,
+      ...(f.password ? { trocarSenha: f.exigirTroca ?? true } : {}),
       nome: f.nome,
       email: f.email,
       perfil: f.perfil ?? "VENDEDOR",
@@ -175,8 +176,25 @@ function UsuarioModal({ form, setForm, comerciais, perfis, areas, salvando, erro
         <label className="block"><span className={rotulo}>Login *</span>
           <input className={campo} required autoComplete="off" value={form.login ?? ""} onChange={(e) => set({ login: e.target.value })} /></label>
         <label className="block"><span className={rotulo}>{form.senhaPendente ? "Senha (defina para liberar o acesso)" : form.id ? "Nova senha (opcional)" : "Senha inicial *"}</span>
-          <input className={campo} type="password" autoComplete="new-password" value={form.password ?? ""} onChange={(e) => set({ password: e.target.value })} /></label>
-        <label className="block sm:col-span-2"><span className={rotulo}>E-mail</span>
+          <input className={campo} type="password" autoComplete="new-password" value={form.password ?? ""} onChange={(e) => set({ password: e.target.value })} />
+          {form.password && (
+            <span className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+              <input type="checkbox" className="h-4 w-4 accent-primary" checked={form.exigirTroca ?? true} onChange={(e) => set({ exigirTroca: e.target.checked })} />
+              Senha provisória: exigir troca no primeiro acesso
+            </span>
+          )}</label>
+        {(form.equipes?.length ?? 0) > 0 && (
+          <div className="sm:col-span-2"><span className={rotulo}>Equipes deste gerente</span>
+            <div className="flex flex-wrap gap-2">
+              {form.equipes!.map((e) => (
+                <span key={e.codigo} className="rounded-full bg-primary-50 px-2.5 py-1 text-xs text-primary-700">
+                  {[e.codigo, e.nome].filter(Boolean).join(" · ")} · {e.representantes} representante(s)
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        <label className="block sm:col-span-2"><span className={rotulo}>E-mail (também serve para entrar)</span>
           <input className={campo} type="email" value={form.email ?? ""} onChange={(e) => set({ email: e.target.value })} /></label>
         <label className="block"><span className={rotulo}>Perfil de acesso</span>
           {perfis.length ? (

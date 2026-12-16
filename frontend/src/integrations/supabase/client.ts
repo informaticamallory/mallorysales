@@ -22,6 +22,7 @@ export type SessionUser = {
   email?: string | null;
   perfil: "VENDEDOR" | "GERENTE" | "ADMIN" | string;
   codigoRepresentanteSap?: string | null;
+  trocarSenha?: boolean;
 };
 
 export type Sessao = { token: string; expiraEm: string; user: SessionUser };

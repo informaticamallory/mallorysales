@@ -12,6 +12,14 @@
 // Código existente → atualiza. Código novo → cria com login gerado e SEM ACESSO (senha_pendente = 1, hash aleatório)
 // até o Admin definir a senha em "Editar". Nenhuma senha passa pela planilha.
 // modo "previa" não grava nada; modo "aplicar" grava as linhas sem erro (mesma análise da prévia).
+//
+// Gerente com vários códigos: linhas de Gerente/Analista/Key Account com o MESMO e-mail viram UM usuário (o da
+// primeira linha). Cada código vira uma equipe dele (gerente_equipes). Se outro código já era um usuário
+// separado, ele é juntado ao principal (ação JUNTAR): equipe, carteira, pedidos, metas, retornos e áreas passam
+// para o principal e o usuário antigo é desativado.
+// Equipe pela posição: dentro da faixa RESP. (célula mesclada), cada representante pertence ao gerente da
+// linha de gerente mais próxima acima dele (usuarios.gerente_id = usuário do gerente; equipe_sap = código).
+// Sem linha de gerente acima na faixa, vale a busca pelo nome do RESP.
 import { randomBytes } from 'node:crypto';
 import { getPool } from '../db/pool.js';
 import { hashSenha } from '../auth/senha.js';
@@ -41,6 +49,7 @@ const CARGOS = {
 const LIMITES = { nome: 120, nome_contato: 150, equipe_vendas: 120, grupo_superior: 120, uf_regiao: 120, telefone: 255, email: 160, codigo: 30 };
 const CAMPOS = ['nome', 'nome_contato', 'email', 'perfil', 'cargo', 'equipe_vendas', 'grupo_superior', 'uf_regiao', 'telefone'];
 const ROTULO = {
+  equipe_sap: 'Equipe do gerente',
   nome: 'Nome', nome_contato: 'Gerente/Representante', email: 'E-mail', perfil: 'Perfil', cargo: 'Cargo', equipe_vendas: 'Equipe',
   grupo_superior: 'Grupo sup.', uf_regiao: 'UF/Região', telefone: 'Contato', gerente_id: 'Responsável',
 };
@@ -57,7 +66,7 @@ function decodificar(body) {
 function lerLinhas(buf, nomeArquivo) {
   let matriz;
   try {
-    matriz = lerPlanilha(buf, nomeArquivo);
+    matriz = lerPlanilha(buf, nomeArquivo, { mescladas: true });
   } catch (e) {
     if (e.planilha) throw badRequest(e.message);
     throw badRequest('Não foi possível ler a planilha. Salve como .xlsx ou .csv e tente de novo.');
@@ -119,6 +128,7 @@ async function analisar(conn, body) {
     const emailValido = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
     const listaEmails = texto(r.email).toLowerCase().split(/[;,\s/]+/).filter(Boolean);
     let email = listaEmails.find(emailValido) ?? null;
+    const emailPlanilha = email;
     if (listaEmails.length && !email) avisos.push(`E-mail inválido (${r.email}): importado sem e-mail.`);
     if (listaEmails.length > 1 && email) avisos.push(`Vários e-mails na célula: usado ${email}; os demais (${listaEmails.filter((e) => e !== email).join(', ')}) não foram gravados.`);
     const dados = {
@@ -162,9 +172,55 @@ async function analisar(conn, body) {
     }
     resultado.push({
       linha: r.linha, codigo, nome, cargo: dados.cargo, perfil: dados.perfil, resp: texto(r.resp) || null,
-      acao, mudancas, erros, avisos, dados, existenteId: existente?.id ?? null,
+      acao, mudancas, erros, avisos, dados, existenteId: existente?.id ?? null, emailPlanilha,
       login: existente?.login ?? (acao === 'CRIAR' ? gerarLogin(codigo, dados.nome_contato || nome, loginsUsados) : null),
     });
+  }
+
+  // Gerente com vários códigos (mesmo e-mail): as linhas seguintes viram equipes do usuário da primeira.
+  const principais = new Map();
+  for (const x of resultado) {
+    if (x.erros.length || x.perfil !== 'GERENTE' || !x.emailPlanilha) continue;
+    const p = principais.get(x.emailPlanilha);
+    if (!p) { principais.set(x.emailPlanilha, x); x.equipes = [x]; continue; }
+    x.principal = p;
+    p.equipes.push(x);
+    x.avisos = x.avisos.filter((a) => !a.startsWith(`E-mail ${x.emailPlanilha} já usado na linha`));
+    x.mudancas = [];
+    const separado = x.existenteId ? usuarios.find((u) => u.id === x.existenteId) : null;
+    if (separado) {
+      x.acao = 'JUNTAR';
+      x.juntarId = separado.id;
+      x.avisos.push(`O usuário ${separado.login} (código ${x.codigo}) será juntado ao de ${p.nome} (linha ${p.linha}) e desativado: `
+        + 'equipe, carteira, pedidos, metas e retornos passam para ele.');
+    } else {
+      x.acao = 'EQUIPE';
+      x.avisos.push(`Mesmo gerente da linha ${p.linha} (${x.emailPlanilha}): o código ${x.codigo} vira uma equipe dele.`);
+    }
+  }
+
+  // Equipe pela posição: o gerente da linha de gerente mais próxima acima, dentro da mesma faixa RESP.
+  const alvoDe = (ref) => ref.id ?? usuarios.find((u) => ref.codigo && chave(u.codigo_representante_sap) === chave(ref.codigo))?.id;
+  let banda = null;
+  let gerenteAtual = null;
+  for (const x of resultado) {
+    const b = chave(x.resp) || banda;
+    if (b !== banda) { banda = b; gerenteAtual = null; }
+    if (x.perfil === 'GERENTE') { gerenteAtual = x.erros.length ? null : x; continue; }
+    if (x.erros.length || !gerenteAtual) continue;
+    const dono = gerenteAtual.principal ?? gerenteAtual;
+    x.respRef = { linha: dono.linha, codigo: dono.codigo };
+    x.equipeCodigo = gerenteAtual.codigo;
+    x.gerenteNome = `${dono.dados.nome_contato || dono.nome} (${gerenteAtual.codigo})`;
+    const atual = x.existenteId ? usuarios.find((u) => u.id === x.existenteId) : null;
+    const alvo = alvoDe(x.respRef);
+    const mudaGerente = !alvo || Number(alvo) !== Number(atual?.gerente_id ?? 0);
+    const mudaEquipe = texto(atual?.equipe_sap) !== texto(x.equipeCodigo);
+    if ((mudaGerente || mudaEquipe) && x.acao === 'SEM_MUDANCA') x.acao = 'ATUALIZAR';
+    if (x.acao === 'ATUALIZAR') {
+      if (mudaGerente && !x.mudancas.includes('gerente_id')) x.mudancas.push('gerente_id');
+      if (mudaEquipe) x.mudancas.push('equipe_sap');
+    }
   }
 
   // RESP.: Gerente/Analista da planilha ou já cadastrado (perfil Comercial), pelo código, login, nome ou contato.
@@ -173,8 +229,10 @@ async function analisar(conn, body) {
     ...usuarios.filter((u) => u.perfil === 'GERENTE' && u.ativo).map((u) => ({ chaves: [u.codigo_representante_sap, u.login, u.nome, u.nome_contato], ref: { id: u.id, codigo: u.codigo_representante_sap } })),
   ];
   for (const x of resultado) {
-    if (x.erros.length || !x.resp) continue;
+    if (x.erros.length || !x.resp || x.respRef || x.principal) continue;
     const k = chave(x.resp);
+    // Linha de gerente cujo RESP. é o nome da própria faixa (ex.: "PASCIFICO" em PASCIFICO BRANDAO): é o próprio gerente.
+    if (x.perfil === 'GERENTE' && [x.dados.nome_contato, x.nome].some((n) => k && chave(n).startsWith(k))) continue;
     const achados = candidatos.filter((c) => c.chaves.some((v) => v && chave(v) === k));
     const unicos = [...new Map(achados.map((a) => [a.ref.codigo ?? a.ref.id ?? a.ref.linha, a])).values()];
     if (!unicos.length) x.avisos.push(`RESP. "${x.resp}" não encontrado entre Gerentes/Analistas: o vínculo da equipe não será alterado.`);
@@ -189,15 +247,36 @@ async function analisar(conn, body) {
     }
   }
 
-  const resumo = { total: resultado.length, criar: 0, atualizar: 0, sem_mudanca: 0, erro: 0 };
-  for (const x of resultado) resumo[{ CRIAR: 'criar', ATUALIZAR: 'atualizar', SEM_MUDANCA: 'sem_mudanca', ERRO: 'erro' }[x.acao]] += 1;
+  const resumo = { total: resultado.length, criar: 0, atualizar: 0, sem_mudanca: 0, erro: 0, juntar: 0, equipe: 0 };
+  for (const x of resultado) resumo[{ CRIAR: 'criar', ATUALIZAR: 'atualizar', SEM_MUDANCA: 'sem_mudanca', ERRO: 'erro', JUNTAR: 'juntar', EQUIPE: 'equipe' }[x.acao]] += 1;
   return { resultado, resumo, colunasAusentes };
 }
 
 const publico = (x) => ({
-  linha: x.linha, codigo: x.codigo, nome: x.nome, cargo: x.cargo, login: x.login, resp: x.resp, acao: x.acao,
+  linha: x.linha, codigo: x.codigo, nome: x.nome, cargo: x.cargo, login: x.principal?.login ?? x.login, resp: x.resp, acao: x.acao,
+  gerente: x.gerenteNome ?? null,
   mudancas: x.mudancas.map((c) => ROTULO[c] ?? c), erros: x.erros, avisos: x.avisos,
 });
+
+// Junta o usuário "separado" (outro código do mesmo gerente) ao principal e o desativa. Histórico fica na trilha.
+async function juntarUsuario(conn, usuarioLogado, separadoId, principalId, email, revogar) {
+  if (!separadoId || !principalId || separadoId === principalId) return;
+  const mover = [
+    ['usuarios', 'gerente_id', 'Representantes da equipe'], ['clientes', 'vendedor_id', 'Clientes da carteira'],
+    ['pedidos', 'vendedor_id', 'Pedidos'], ['metas', 'vendedor_id', 'Metas'], ['retornos', 'responsavel_id', 'Retornos da agenda'],
+  ];
+  const movidos = {};
+  for (const [tabela, coluna, rotulo] of mover) {
+    const [r] = await conn.query(`UPDATE ${tabela} SET ${coluna} = ? WHERE ${coluna} = ?`, [principalId, separadoId]);
+    movidos[rotulo] = r.affectedRows;
+  }
+  await conn.query('INSERT IGNORE INTO usuario_areas (usuario_id, area_id) SELECT ?, area_id FROM usuario_areas WHERE usuario_id = ?', [principalId, separadoId]);
+  const [[antes]] = await conn.query('SELECT login, codigo_representante_sap, email, ativo FROM usuarios WHERE id = ?', [separadoId]);
+  await conn.query('UPDATE usuarios SET ativo = 0, codigo_representante_sap = NULL, email = NULL WHERE id = ?', [separadoId]);
+  if (email) await conn.query('UPDATE usuarios SET email = ? WHERE id = ? AND email IS NULL', [email, principalId]);
+  await registrarEvento(conn, usuarioLogado, 'usuario', separadoId, 'JUNTADO', antes, { juntado_ao_usuario: principalId, movidos });
+  revogar.push(separadoId);
+}
 
 export async function importarUsuarios(usuarioLogado, body = {}, modo = 'previa') {
   const conn = await getPool().getConnection();
@@ -213,6 +292,13 @@ export async function importarUsuarios(usuarioLogado, body = {}, modo = 'previa'
       for (const x of resultado) {
         if (x.acao === 'ERRO') continue;
         const d = x.dados;
+        if (x.principal) {
+          // Código extra do mesmo gerente: aponta para o usuário principal (já gravado, linha anterior).
+          const principalId = idPorCodigo.get(chave(x.principal.codigo));
+          idPorCodigo.set(chave(x.codigo), principalId);
+          if (x.acao === 'JUNTAR') await juntarUsuario(conn, usuarioLogado, x.juntarId, principalId, x.emailPlanilha, revogar);
+          continue;
+        }
         if (x.acao === 'CRIAR') {
           const senhaInutil = await hashSenha(randomBytes(32).toString('base64url')); // ninguém conhece: sem acesso até o Admin definir
           const [r] = await conn.query(
@@ -227,7 +313,7 @@ export async function importarUsuarios(usuarioLogado, body = {}, modo = 'previa'
           idPorCodigo.set(chave(x.codigo), x.existenteId);
           if (x.acao === 'ATUALIZAR') {
             const [[antes]] = await conn.query('SELECT * FROM usuarios WHERE id = ?', [x.existenteId]);
-            const mudar = x.mudancas.filter((c) => c !== 'gerente_id');
+            const mudar = x.mudancas.filter((c) => c !== 'gerente_id' && c !== 'equipe_sap');
             if (mudar.length) {
               await conn.query(`UPDATE usuarios SET ${mudar.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...mudar.map((c) => d[c]), x.existenteId]);
               await registrarEvento(conn, usuarioLogado, 'usuario', x.existenteId, 'IMPORTADO',
@@ -237,12 +323,30 @@ export async function importarUsuarios(usuarioLogado, body = {}, modo = 'previa'
           }
         }
       }
-      // Vínculo da equipe (RESP.), depois que todos os códigos da planilha existem.
+      // Equipes do gerente: um registro por código (inclusive o do próprio usuário principal).
       for (const x of resultado) {
-        if (x.acao === 'ERRO' || !x.respRef) continue;
+        if (x.acao === 'ERRO' || x.perfil !== 'GERENTE' || x.principal) continue;
+        const gerenteId = idPorCodigo.get(chave(x.codigo));
+        for (const e of x.equipes ?? [x]) {
+          await conn.query(
+            `INSERT INTO gerente_equipes (gerente_id, codigo_sap, nome, regiao) VALUES (?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE gerente_id = VALUES(gerente_id), nome = VALUES(nome), regiao = VALUES(regiao), ativo = 1`,
+            [gerenteId, e.codigo, e.dados.equipe_vendas, e.dados.uf_regiao]);
+        }
+      }
+      // Vínculo da equipe (posição na faixa ou RESP.), depois que todos os códigos da planilha existem.
+      for (const x of resultado) {
+        if (x.acao === 'ERRO' || !x.respRef || x.principal) continue;
         const id = idPorCodigo.get(chave(x.codigo));
         const gerenteId = x.respRef.id ?? idPorCodigo.get(chave(x.respRef.codigo));
         if (!id || !gerenteId || id === gerenteId) continue;
+        if (x.equipeCodigo) {
+          const [[e]] = await conn.query('SELECT equipe_sap FROM usuarios WHERE id = ?', [id]);
+          if (texto(e.equipe_sap) !== x.equipeCodigo) {
+            await conn.query('UPDATE usuarios SET equipe_sap = ? WHERE id = ?', [x.equipeCodigo, id]);
+            await registrarEvento(conn, usuarioLogado, 'usuario', id, 'IMPORTADO', { equipe_sap: e.equipe_sap ?? null }, { equipe_sap: x.equipeCodigo });
+          }
+        }
         const [[g]] = await conn.query('SELECT perfil, ativo FROM usuarios WHERE id = ?', [gerenteId]);
         const [[u]] = await conn.query('SELECT gerente_id FROM usuarios WHERE id = ?', [id]);
         if (!g || g.perfil !== 'GERENTE' || !g.ativo || Number(u.gerente_id) === Number(gerenteId)) continue;

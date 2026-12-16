@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { sessaoTtlHoras } from '../config.js';
 import { getPool } from '../db/pool.js';
-import { hashFicticioParaTempoConstante, verificarSenha } from './senha.js';
+import { hashFicticioParaTempoConstante, hashSenha, verificarSenha } from './senha.js';
 import { lerPermissoes } from './permissoes.js';
-import { unauthorized } from '../utils/http.js';
+import { badRequest, unauthorized } from '../utils/http.js';
 
 const sha256 = (valor) => createHash('sha256').update(valor).digest('hex');
 
@@ -34,6 +34,7 @@ export function usuarioPublico(row) {
     ufRegiao: row.uf_regiao ?? null,
     telefone: row.telefone ?? null,
     senhaPendente: Number(row.senha_pendente ?? 0) === 1,
+    trocarSenha: Number(row.trocar_senha ?? 0) === 1,
   };
 }
 
@@ -43,7 +44,10 @@ export async function autenticar(login, senha) {
   const senhaTexto = String(senha ?? '');
   if (!loginNormalizado || !senhaTexto) return null;
 
-  const [[usuario]] = await getPool().query('SELECT * FROM usuarios WHERE login = ? LIMIT 1', [loginNormalizado]);
+  // Entra pelo login ou pelo e-mail (único por usuário). Se o texto for o login de um e o e-mail de outro, vale o login.
+  const [[usuario]] = await getPool().query(
+    'SELECT * FROM usuarios WHERE login = ? OR (email IS NOT NULL AND LOWER(email) = ?) ORDER BY (login = ?) DESC LIMIT 1',
+    [loginNormalizado, loginNormalizado, loginNormalizado]);
   if (!usuario) {
     await verificarSenha(senhaTexto, await hashFicticioParaTempoConstante());
     return null;
@@ -60,6 +64,21 @@ export async function autenticar(login, senha) {
   );
   const expiraEm = new Date(Date.now() + sessaoTtlHoras() * 3600 * 1000);
   return { token, expiraEm: expiraEm.toISOString(), usuario: usuarioPublico(usuario) };
+}
+
+// Troca da senha pelo próprio usuário (obrigatória quando a senha é provisória: trocar_senha = 1).
+export async function trocarPropriaSenha(usuario, body = {}) {
+  const atual = String(body.senha_atual ?? '');
+  const nova = String(body.nova_senha ?? '');
+  if (!atual || !nova) throw badRequest('Informe a senha atual e a nova senha.');
+  if (nova.length < 6) throw badRequest('A nova senha deve ter pelo menos 6 caracteres.');
+  if (nova === atual) throw badRequest('A nova senha precisa ser diferente da atual.');
+  const [[row]] = await getPool().query('SELECT senha_hash FROM usuarios WHERE id = ?', [usuario.id]);
+  if (!row || !(await verificarSenha(atual, row.senha_hash))) throw badRequest('Senha atual incorreta.');
+  await getPool().query('UPDATE usuarios SET senha_hash = ?, trocar_senha = 0, senha_pendente = 0 WHERE id = ?', [await hashSenha(nova), usuario.id]);
+  // As outras sessões abertas do usuário são encerradas; a atual continua.
+  await getPool().query('UPDATE sessoes SET revogado_em = NOW() WHERE usuario_id = ? AND id <> ? AND revogado_em IS NULL', [usuario.id, usuario.sessaoId]);
+  return { ok: true };
 }
 
 // Resolve o usuário a partir do cabeçalho Authorization: Bearer <token>.

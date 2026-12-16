@@ -14,6 +14,8 @@ const ACAO: Record<string, { texto: string; cor: string }> = {
   ATUALIZAR: { texto: "Atualizar", cor: "bg-blue-100 text-blue-700" },
   SEM_MUDANCA: { texto: "Sem mudança", cor: "bg-slate-100 text-slate-600" },
   ERRO: { texto: "Erro", cor: "bg-rose-100 text-rose-700" },
+  EQUIPE: { texto: "Equipe do gerente", cor: "bg-violet-100 text-violet-700" },
+  JUNTAR: { texto: "Juntar ao gerente", cor: "bg-amber-100 text-amber-800" },
 };
 
 function lerBase64(arquivo: File): Promise<string> {
@@ -28,7 +30,7 @@ function lerBase64(arquivo: File): Promise<string> {
 export function ImportarRepresentantes({ onClose }: { onClose: () => void }) {
   return (
     <ImportarPlanilha titulo="Importar planilha de representantes" subtitulo="Representantes, analistas e gerentes" onClose={onClose}
-      importar={adminApi.importarUsuarios} invalidar={["admin-users"]} rotuloNome="Nome / login" coluna={{ titulo: "Cargo", valor: (l) => l.cargo ?? "—" }}
+      importar={adminApi.importarUsuarios} invalidar={["admin-users"]} rotuloNome="Nome / login" coluna={{ titulo: "Cargo / gerente", valor: (l) => <>{l.cargo ?? "—"}{l.gerente && <div className="text-muted-foreground">↳ {l.gerente}</div>}</> }}
       ajuda={<>
         <p><b>Colunas esperadas:</b> {COLUNAS}.</p>
         <p className="mt-1">
@@ -75,7 +77,7 @@ export function ImportarPlanilha({ titulo, subtitulo, ajuda, importar, invalidar
   }
 
   const aplicado = resultado?.modo === "aplicar";
-  const gravaveis = resultado ? resultado.resumo.criar + resultado.resumo.atualizar : 0;
+  const gravaveis = resultado ? resultado.resumo.criar + resultado.resumo.atualizar + (resultado.resumo.juntar ?? 0) + (resultado.resumo.equipe ?? 0) : 0;
   const linhas = (resultado?.linhas ?? []).filter((l) => !filtro || l.acao === filtro);
 
   return (
@@ -111,7 +113,9 @@ export function ImportarPlanilha({ titulo, subtitulo, ajuda, importar, invalidar
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="font-medium">{aplicado ? "Resultado:" : "Prévia (nada foi gravado):"}</span>
               {[["", `${resultado.resumo.total} linha(s)`], ["CRIAR", `${resultado.resumo.criar} criar`], ["ATUALIZAR", `${resultado.resumo.atualizar} atualizar`],
-                ["SEM_MUDANCA", `${resultado.resumo.sem_mudanca} sem mudança`], ["ERRO", `${resultado.resumo.erro} com erro`]].map(([v, t]) => (
+                ["SEM_MUDANCA", `${resultado.resumo.sem_mudanca} sem mudança`], ["ERRO", `${resultado.resumo.erro} com erro`],
+                ...(resultado.resumo.equipe ? [["EQUIPE", `${resultado.resumo.equipe} equipe(s) de gerente`]] : []),
+                ...(resultado.resumo.juntar ? [["JUNTAR", `${resultado.resumo.juntar} a juntar`]] : [])].map(([v, t]) => (
                 <button key={v} type="button" onClick={() => setFiltro(v)}
                   className={`rounded-full border px-2 py-0.5 text-xs ${filtro === v ? "border-primary bg-primary/10 text-primary" : "border-border"}`}>{t}</button>
               ))}

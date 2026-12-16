@@ -14,6 +14,9 @@ export type Usuario = {
   perfil: "VENDEDOR" | "GERENTE" | "ADMIN" | string;
   perfilRotulo?: string;
   codigoRepresentanteSap: string | null;
+  equipes?: { codigo: string; nome: string | null; regiao: string | null; representantes: number }[];
+  equipeSap?: string | null;
+  trocarSenha?: boolean;
   referenciaLandix: string | null;
   ativo: boolean;
   gerenteId: number | null;
@@ -46,15 +49,16 @@ export type LinhaImportacao = {
   cargo?: string | null;
   login?: string | null;
   resp?: string | null;
+  gerente?: string | null;
   descricao?: string;
-  acao: "CRIAR" | "ATUALIZAR" | "SEM_MUDANCA" | "ERRO";
+  acao: "CRIAR" | "ATUALIZAR" | "SEM_MUDANCA" | "ERRO" | "EQUIPE" | "JUNTAR";
   mudancas: string[];
   erros: string[];
   avisos: string[];
 };
 export type ResultadoImportacao = {
   modo: "previa" | "aplicar";
-  resumo: { total: number; criar: number; atualizar: number; sem_mudanca: number; erro: number };
+  resumo: { total: number; criar: number; atualizar: number; sem_mudanca: number; erro: number; juntar?: number; equipe?: number };
   linhas: LinhaImportacao[];
   avisos?: string[];
 };

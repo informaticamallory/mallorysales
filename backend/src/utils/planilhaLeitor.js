@@ -63,7 +63,8 @@ function colunaIndice(ref) {
 }
 
 // Todas as abas do workbook, na ordem das abas: [{ nome, linhas }]. Sem workbook.xml, só sheet1.xml.
-function lerAbasXlsx(buf) {
+// opcoes.mescladas: célula mesclada (ex.: faixa RESP. A2:A7) vale para todas as linhas/colunas da mescla.
+function lerAbasXlsx(buf, opcoes = {}) {
   const ler = lerZip(buf);
   const compartilhados = [];
   const ss = ler('xl/sharedStrings.xml');
@@ -81,7 +82,30 @@ function lerAbasXlsx(buf) {
   if (!abas.length) abas.push({ nome: '', caminho: 'xl/worksheets/sheet1.xml' });
   const lidas = abas.map((a) => ({ nome: a.nome, xml: ler(a.caminho) })).filter((a) => a.xml);
   if (!lidas.length) throw erro('Não encontrei a primeira aba da planilha.');
-  return lidas.map((a) => ({ nome: a.nome, linhas: linhasDaAba(a.xml, compartilhados) }));
+  return lidas.map((a) => {
+    const linhas = linhasDaAba(a.xml, compartilhados);
+    if (opcoes.mescladas) preencherMescladas(a.xml, linhas);
+    return { nome: a.nome, linhas };
+  });
+}
+
+function refCelula(ref) {
+  const m = /^([A-Z]+)(\d+)$/.exec(ref);
+  return m ? { col: colunaIndice(m[1]), lin: Number(m[2]) - 1 } : null;
+}
+
+function preencherMescladas(xml, linhas) {
+  for (const m of xml.matchAll(/<mergeCell\b[^>]*\bref="([A-Z]+\d+):([A-Z]+\d+)"/g)) {
+    const a = refCelula(m[1]);
+    const b = refCelula(m[2]);
+    if (!a || !b || b.lin - a.lin > 5000) continue;
+    const valor = linhas[a.lin]?.[a.col] ?? '';
+    if (!valor) continue;
+    for (let l = a.lin; l <= b.lin; l += 1) {
+      linhas[l] ??= [];
+      for (let c = a.col; c <= b.col; c += 1) if (!linhas[l][c]) linhas[l][c] = valor;
+    }
+  }
 }
 
 function linhasDaAba(sheet, compartilhados) {
@@ -133,16 +157,16 @@ function lerCsv(buf) {
 }
 
 // Todas as abas ([{ nome, linhas }]); CSV vira uma aba só.
-export function lerAbasPlanilha(buf, nomeArquivo = '') {
+export function lerAbasPlanilha(buf, nomeArquivo = '', opcoes = {}) {
   const ehZip = buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b;
-  return ehZip ? lerAbasXlsx(buf) : [{ nome: '', linhas: lerPlanilha(buf, nomeArquivo) }];
+  return ehZip ? lerAbasXlsx(buf, opcoes) : [{ nome: '', linhas: lerPlanilha(buf, nomeArquivo) }];
 }
 
-const lerXlsx = (buf) => lerAbasXlsx(buf)[0].linhas;
+const lerXlsx = (buf, opcoes) => lerAbasXlsx(buf, opcoes)[0].linhas;
 
-export function lerPlanilha(buf, nomeArquivo = '') {
+export function lerPlanilha(buf, nomeArquivo = '', opcoes = {}) {
   const ehZip = buf.length > 4 && buf.readUInt32LE(0) === 0x04034b50;
-  if (ehZip) return lerXlsx(buf);
+  if (ehZip) return lerXlsx(buf, opcoes);
   if (/\.xlsx?$/i.test(nomeArquivo) && !ehZip) throw erro('Formato .xls antigo não é aceito: salve a planilha como .xlsx ou .csv.');
   return lerCsv(buf);
 }

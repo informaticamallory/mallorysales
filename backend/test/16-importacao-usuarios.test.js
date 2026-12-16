@@ -64,7 +64,7 @@ describe('Importação de representantes', () => {
     const antes = (await sql('SELECT COUNT(*) n FROM usuarios'))[0].n;
     const r = await req('POST', '/api/users/importar?modo=previa', 'adm', XLSX());
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.deepEqual(r.data.resumo, { total: 5, criar: 3, atualizar: 1, sem_mudanca: 0, erro: 1 });
+    assert.deepEqual(r.data.resumo, { total: 5, criar: 3, atualizar: 1, sem_mudanca: 0, erro: 1, juntar: 0, equipe: 0 });
     const ruim = r.data.linhas.find((l) => l.codigo === 'X99');
     assert.match(ruim.erros.join(' '), /CARGO "Diretor"/);
     assert.equal(r.data.linhas.find((l) => l.codigo === 'R10').login, 'r10_joao');

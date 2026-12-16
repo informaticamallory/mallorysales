@@ -1,4 +1,4 @@
-import { autenticar, revogarSessao, usuarioDaRequisicao } from './auth/sessao.js';
+import { autenticar, revogarSessao, trocarPropriaSenha, usuarioDaRequisicao } from './auth/sessao.js';
 import { getPool } from './db/pool.js';
 import { exigirAdmin } from './services/acesso.js';
 import * as admin from './services/adminCadastrosService.js';
@@ -23,6 +23,7 @@ import * as usuarios from './services/usuarioService.js';
 import * as importacaoUsuarios from './services/importacaoUsuariosService.js';
 import * as importacaoProdutos from './services/importacaoProdutosService.js';
 import * as produtoImagem from './services/produtoImagemService.js';
+import { arvoreEquipe, clientesDoRepresentante } from './services/equipeService.js';
 import * as perfisAcesso from './services/perfilAcessoService.js';
 import * as documentoEmail from './services/documentoEmailService.js';
 import { HttpError, notFound, readJson, sendArquivo, sendJson, unauthorized } from './utils/http.js';
@@ -53,6 +54,7 @@ rota('POST', '/api/auth/login', async ({ body }) => {
 
 // ── Sessão ────────────────────────────────────────────────────────────────
 rota('GET', '/api/auth/me', async ({ usuario }) => [200, { user: semInternos(usuario) }]);
+rota('POST', '/api/auth/trocar-senha', async ({ usuario, body }) => [200, await trocarPropriaSenha(usuario, body)], { comBody: true });
 rota('POST', '/api/auth/logout', async ({ usuario }) => {
   await revogarSessao(usuario.sessaoId);
   return [200, { ok: true }];
@@ -241,6 +243,9 @@ rota('GET', `/api/relatorios/(?<tipo>${relatorios.TIPOS_RELATORIO.join('|')})(?:
 });
 
 // ── Etapa 2: grupos de clientes, polos, novo cliente e notificações ───────
+rota('GET', '/api/equipe/arvore', async ({ usuario, url }) => [200, await arvoreEquipe(usuario, url.searchParams)]);
+rota('GET', '/api/equipe/representantes/(?<id>\\d+)/clientes', async ({ usuario, params, url }) =>
+  [200, await clientesDoRepresentante(usuario, params.id, url.searchParams)]);
 rota('GET', '/api/grupos-clientes/arvore', async ({ usuario, url }) => [200, await grupos.arvore(usuario, url.searchParams)]);
 rota('POST', '/api/grupos-clientes', async ({ usuario, body }) => [201, await grupos.criarGrupo(usuario, body)], { comBody: true });
 rota('(?:PUT|PATCH)', '/api/grupos-clientes/(?<id>\\d+)', async ({ usuario, params, body }) =>
@@ -326,6 +331,8 @@ function semInternos({ sessaoId, visaoTotal, isAdmin, isGerente, carteiraIds, ..
   return publico;
 }
 
+const ROTAS_COM_SENHA_PROVISORIA = new Set(['/api/auth/me', '/api/auth/logout', '/api/auth/trocar-senha']);
+
 export async function dispatch(request, response) {
   if (request.method === 'OPTIONS') return sendJson(response, 204, null);
   const url = new URL(request.url, 'http://localhost');
@@ -334,6 +341,10 @@ export async function dispatch(request, response) {
 
   const params = url.pathname.match(alvo.regex).groups ?? {};
   const usuario = alvo.publica ? null : await usuarioDaRequisicao(request);
+  // Senha provisória: até trocar, só a troca de senha, "quem sou eu" e sair.
+  if (usuario?.trocarSenha && !ROTAS_COM_SENHA_PROVISORIA.has(url.pathname)) {
+    throw new HttpError(403, 'Troque a senha provisória para continuar.', { codigo: 'TROCAR_SENHA' });
+  }
   const body = alvo.comBody ? await readJson(request) : undefined;
   const [status, data] = await alvo.handler({ request, url, params, usuario, body: body ?? {} });
   if (data?.__arquivo) return sendArquivo(response, data);

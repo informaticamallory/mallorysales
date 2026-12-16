@@ -27,7 +27,15 @@ export async function listarUsuarios() {
             pa.nome AS perfil_acesso_nome
        FROM usuarios u LEFT JOIN perfis_acesso pa ON pa.id = u.perfil_acesso_id ORDER BY u.nome`,
   );
+  // Equipes do gerente (um código SAP cada) e quantos representantes estão em cada uma.
+  const [eqs] = await getPool().query(
+    `SELECT e.gerente_id, e.codigo_sap, e.nome, e.regiao,
+            (SELECT COUNT(*) FROM usuarios r WHERE r.equipe_sap = e.codigo_sap AND r.ativo = 1) AS representantes
+       FROM gerente_equipes e WHERE e.ativo = 1 ORDER BY e.id`);
+  const equipesDe = (id) => eqs.filter((e) => e.gerente_id === id)
+    .map((e) => ({ codigo: e.codigo_sap, nome: e.nome, regiao: e.regiao, representantes: Number(e.representantes) }));
   return rows.map((r) => ({
+    equipes: equipesDe(r.id), equipeSap: r.equipe_sap ?? null,
     ...usuarioPublico(r), clientesCarteira: Number(r.clientes_carteira), equipe: Number(r.equipe),
     areaIds: r.area_ids ? String(r.area_ids).split(',').map(Number) : [], perfilAcessoNome: r.perfil_acesso_nome ?? null,
   }));
@@ -73,6 +81,7 @@ function dadosUsuario(body, { exigirSenha }) {
   if (senha !== undefined && senha !== null && String(senha) !== '') {
     if (String(senha).length < SENHA_MIN) throw badRequest(`A senha deve ter pelo menos ${SENHA_MIN} caracteres.`);
     dados.senha = String(senha);
+    dados.trocar_senha = body.trocar_senha === true || body.trocarSenha === true ? 1 : 0;
   } else if (exigirSenha) {
     throw badRequest('Informe a senha.');
   }
@@ -152,10 +161,10 @@ export async function criarUsuario(body, usuarioLogado = null) {
   await resolverPerfilAcesso(dados);
   await validarGerente(dados);
   const [result] = await gravar(
-    `INSERT INTO usuarios (login, senha_hash, codigo_representante_sap, referencia_landix, nome, email, perfil, perfil_acesso_id, ativo, gerente_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO usuarios (login, senha_hash, codigo_representante_sap, referencia_landix, nome, email, perfil, perfil_acesso_id, ativo, gerente_id, trocar_senha)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [dados.login, await hashSenha(dados.senha), dados.codigo_representante_sap ?? null, dados.referencia_landix ?? null, dados.nome,
-      dados.email ?? null, dados.perfil ?? 'VENDEDOR', dados.perfil_acesso_id ?? null, dados.ativo ?? 1, dados.gerente_id ?? null],
+      dados.email ?? null, dados.perfil ?? 'VENDEDOR', dados.perfil_acesso_id ?? null, dados.ativo ?? 1, dados.gerente_id ?? null, dados.trocar_senha ?? 0],
   );
   await gravarAreas(result.insertId, dados.areaIds, usuarioLogado);
   const [[row]] = await getPool().query('SELECT * FROM usuarios WHERE id = ?', [result.insertId]);
@@ -181,8 +190,8 @@ export async function atualizarUsuario(id, body, usuarioLogado) {
     }
   }
   if (dados.senha) {
-    colunas.push('senha_hash = ?', 'senha_pendente = 0'); // usuário importado passa a ter acesso
-    params.push(await hashSenha(dados.senha));
+    colunas.push('senha_hash = ?', 'senha_pendente = 0', 'trocar_senha = ?'); // usuário importado passa a ter acesso
+    params.push(await hashSenha(dados.senha), dados.trocar_senha);
   }
   if (colunas.length) await gravar(`UPDATE usuarios SET ${colunas.join(', ')} WHERE id = ?`, [...params, id]);
   await gravarAreas(Number(id), dados.areaIds, usuarioLogado);

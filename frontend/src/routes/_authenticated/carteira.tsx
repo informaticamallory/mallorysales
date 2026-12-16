@@ -2,6 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { AppLayout } from "@/components/app-layout";
+import { EquipeArvore } from "@/components/equipe-arvore";
+import type { SessionUser } from "@/integrations/supabase/client";
 import { crmApi, dataCurta, dataHora, somenteDigitos, textoCompra, type ClienteCarteira } from "@/lib/crm";
 
 export const Route = createFileRoute("/_authenticated/carteira")({
@@ -15,7 +17,34 @@ const FILTROS = [
   { chave: "orcamentos", label: "Orçamentos em aberto", contador: "orcamentos" },
 ] as const;
 
+// Gerente e Admin: abas "Clientes" (a lista de sempre) e "Árvore da equipe".
 function CarteiraPage() {
+  const { user } = Route.useRouteContext() as { user?: SessionUser };
+  const comEquipe = user?.perfil === "GERENTE" || user?.perfil === "ADMIN";
+  const [aba, setAba] = useState<"clientes" | "equipe">("clientes");
+  const abas = comEquipe ? (
+    <div className="grid grid-cols-2 gap-1 rounded-full border border-border bg-muted p-1 sm:w-96" role="tablist">
+      {([["clientes", "Clientes"], ["equipe", "Árvore da equipe"]] as const).map(([v, t]) => (
+        <button key={v} type="button" role="tab" aria-selected={aba === v} onClick={() => setAba(v)}
+          className={`rounded-full px-3 py-1.5 text-sm ${aba === v ? "bg-card font-semibold text-primary-700 shadow-sm" : "text-muted-foreground"}`}>{t}</button>
+      ))}
+    </div>
+  ) : null;
+  if (aba === "equipe" && comEquipe) {
+    return (
+      <AppLayout title="Minha carteira">
+        <div className="space-y-4">
+          <h1 className="text-2xl font-semibold">Minha carteira</h1>
+          {abas}
+          <EquipeArvore />
+        </div>
+      </AppLayout>
+    );
+  }
+  return <ListaCarteira abas={abas} />;
+}
+
+function ListaCarteira({ abas }: { abas: React.ReactNode }) {
   const [busca, setBusca] = useState("");
   const [buscaAtiva, setBuscaAtiva] = useState("");
   const [filtro, setFiltro] = useState<string>("todos");
@@ -45,6 +74,7 @@ function CarteiraPage() {
             </p>
           </div>
         </div>
+        {abas}
 
         <div className="relative">
           <i className="ri-search-line pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
