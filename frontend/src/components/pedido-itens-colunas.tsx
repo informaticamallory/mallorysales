@@ -1,7 +1,8 @@
 // Grid de itens do pedido: colunas opcionais (escolhidas pelo usuário, salvas neste aparelho) e o balão com as
 // explicações dos impostos. Por enquanto só a CBS/IBS é calculada (estimativa, com as alíquotas cadastradas no Admin);
 // ICMS, IPI e Total c/ impostos aparecem como "—" até a regra de alíquota do ICMS ser definida. O cálculo oficial é o do SAP.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import type { AliquotaCbsIbs } from "@/lib/offline/tipos";
 
 export type ColunaItem = { chave: string; rotulo: string; grupo: string; padrao: boolean };
@@ -65,19 +66,55 @@ export function aliquotaCbsIbs(aliquotas: AliquotaCbsIbs[] | undefined, ncm: str
   return partes.length ? Math.round(partes.reduce((s, v) => s + v, 0) * 10000) / 10000 : null;
 }
 
+// Lista/balão flutuante: desenhado no <body> (não é cortado pela janela do pedido), abre para baixo ou para cima
+// conforme o espaço livre na tela, com altura limitada a esse espaço (rolagem própria). Rolar a página fecha.
+function useFlutuante(aberto: boolean, fechar: () => void, alturaMax: number) {
+  const ancora = useRef<HTMLDivElement>(null);
+  const painel = useRef<HTMLDivElement>(null);
+  const [estilo, setEstilo] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    if (!aberto || !ancora.current) { setEstilo(null); return; }
+    const r = ancora.current.getBoundingClientRect();
+    const margem = 8;
+    const abaixo = window.innerHeight - r.bottom - margem * 2;
+    const acima = r.top - margem * 2;
+    const paraCima = abaixo < Math.min(alturaMax, 280) && acima > abaixo;
+    const right = Math.max(margem, window.innerWidth - r.right);
+    setEstilo(paraCima
+      ? { position: "fixed", right, bottom: window.innerHeight - r.top + margem, maxHeight: Math.min(alturaMax, acima) }
+      : { position: "fixed", right, top: r.bottom + margem, maxHeight: Math.min(alturaMax, abaixo) });
+  }, [aberto, alturaMax]);
+  useEffect(() => {
+    if (!aberto) return;
+    const aoRolar = (e: Event) => { if (!painel.current?.contains(e.target as Node)) fechar(); };
+    const aoTecla = (e: KeyboardEvent) => { if (e.key === "Escape") fechar(); };
+    window.addEventListener("scroll", aoRolar, true);
+    window.addEventListener("resize", fechar);
+    window.addEventListener("keydown", aoTecla);
+    return () => {
+      window.removeEventListener("scroll", aoRolar, true);
+      window.removeEventListener("resize", fechar);
+      window.removeEventListener("keydown", aoTecla);
+    };
+  }, [aberto, fechar]);
+  return { ancora, painel, estilo };
+}
+
 export function BotaoColunas({ visiveis, alternar, restaurar }: { visiveis: string[]; alternar: (c: string) => void; restaurar: () => void }) {
   const [aberto, setAberto] = useState(false);
+  const fechar = useCallback(() => setAberto(false), []);
+  const { ancora, painel, estilo } = useFlutuante(aberto, fechar, 420);
   const grupos = [...new Set(COLUNAS_ITENS.map((c) => c.grupo))];
   return (
-    <div className="relative">
+    <div className="relative" ref={ancora}>
       <button type="button" onClick={() => setAberto((v) => !v)} aria-expanded={aberto}
         className={`flex h-9 items-center gap-1.5 rounded-md border px-3 text-sm shadow-sm ${aberto ? "border-primary/60 text-primary" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
         <i className="ri-layout-column-line" />Colunas ({visiveis.length})
       </button>
-      {aberto && (
+      {aberto && estilo && createPortal(
         <>
-          <button type="button" aria-label="Fechar" onClick={() => setAberto(false)} className="fixed inset-0 z-40 cursor-default" />
-          <div className="absolute right-0 top-11 z-50 max-h-[60vh] w-64 overflow-y-auto rounded-xl border border-border bg-card p-3 text-sm shadow-lg">
+          <button type="button" aria-label="Fechar" onClick={fechar} className="fixed inset-0 z-[90] cursor-default" />
+          <div ref={painel} style={estilo} className="z-[91] w-64 overflow-y-auto rounded-xl border border-border bg-card p-3 text-sm text-foreground shadow-lg">
             {grupos.map((g) => (
               <div key={g} className="mb-2">
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{g}</p>
@@ -94,7 +131,8 @@ export function BotaoColunas({ visiveis, alternar, restaurar }: { visiveis: stri
               <span>Salvo neste aparelho</span>
             </div>
           </div>
-        </>
+        </>,
+        document.body,
       )}
     </div>
   );
@@ -118,14 +156,22 @@ export function BotaoInfoImpostos() {
   const [passando, setPassando] = useState(false);
   const [fixo, setFixo] = useState(false);
   const aberto = passando || fixo;
+  const fechar = useCallback(() => { setFixo(false); setPassando(false); }, []);
+  const { ancora, painel, estilo } = useFlutuante(aberto, fechar, 520);
+  // Pequena espera ao sair: dá tempo de levar o mouse do botão até o balão.
+  const saida = useRef<number | undefined>(undefined);
+  const entrar = () => { window.clearTimeout(saida.current); setPassando(true); };
+  const sair = () => { saida.current = window.setTimeout(() => setPassando(false), 180); };
+  useEffect(() => () => window.clearTimeout(saida.current), []);
   return (
-    <div className="relative" onMouseEnter={() => setPassando(true)} onMouseLeave={() => setPassando(false)}>
+    <div className="relative" ref={ancora} onMouseEnter={entrar} onMouseLeave={sair}>
       <button type="button" onClick={() => setFixo((v) => !v)} aria-expanded={aberto} aria-label="Como os impostos são calculados"
         className={`flex h-9 w-9 items-center justify-center rounded-full border shadow-sm ${aberto ? "border-primary/60 text-primary" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
         <i className="ri-information-line text-lg" />
       </button>
-      {aberto && (
-        <div role="tooltip" className="absolute right-0 top-11 z-50 max-h-[70vh] w-[min(40rem,88vw)] overflow-y-auto rounded-xl border border-border bg-card p-4 text-sm shadow-lg">
+      {aberto && estilo && createPortal(
+        <div ref={painel} role="tooltip" style={estilo} onMouseEnter={entrar} onMouseLeave={sair}
+          className="z-[91] w-[min(40rem,88vw)] overflow-y-auto rounded-xl border border-border bg-card p-4 text-sm text-foreground shadow-lg">
           <div className="mb-2 flex items-start justify-between gap-2">
             <p className="font-semibold">Como os impostos são calculados (estimativa)</p>
             {fixo && <button type="button" onClick={() => { setFixo(false); setPassando(false); }} aria-label="Fechar" className="text-muted-foreground hover:text-foreground"><i className="ri-close-line" /></button>}
@@ -138,7 +184,8 @@ export function BotaoInfoImpostos() {
           <p className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">
             Por enquanto só a CBS/IBS é calculada. ICMS, IPI e Total c/ impostos aparecem como "—" até a alíquota do ICMS ser definida. O cálculo oficial é o do SAP.
           </p>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

@@ -1,7 +1,7 @@
 // Regras comerciais do pedido (Fase 2).
 //
 // Etapa 3: por decisão do dono do produto todas as regras passam a AVISO (migração 009); nenhum pedido para em
-// aprovação. A coluna "responsavel" indica quem confere o aviso (estoque, crédito e títulos: o Comercial).
+// aprovação. Exceção (migração 018): DESCONTO_FORA_VIGENCIA nasce em APROVACAO. A coluna "responsavel" indica quem confere o aviso (estoque, crédito e títulos: o Comercial).
 // Cada regra tem um efeito configurado pelo administrador em regras_comerciais:
 //   AVISO      → mostra ao representante e não impede o envio;
 //   APROVACAO  → o pedido só vai ao SAP com aprovação do gerente da equipe (ou do admin);
@@ -92,7 +92,8 @@ export async function avaliarRegras(conn, { cliente, tabela, itens, total }) {
   if (cliente.bloqueado) add(ocorrencia(regras, 'CLIENTE_BLOQUEADO', 'O cadastro do cliente está bloqueado.'));
 
   // Desconto acima do máximo (preço abaixo do mínimo da tabela)
-  const comDesconto = itens.filter((i) => i.preco_unitario < i.preco_minimo);
+  // (sem desconto vigente o item cai em DESCONTO_FORA_VIGENCIA, abaixo, e não repete aqui)
+  const comDesconto = itens.filter((i) => i.preco_unitario < i.preco_minimo && i.desconto_vigente !== false);
   if (comDesconto.length) {
     add(ocorrencia(regras, 'DESCONTO_ACIMA_MAXIMO',
       comDesconto.map((i) => `${i.descricao}: ${fmt(i.preco_unitario)} abaixo do mínimo ${fmt(i.preco_minimo)} (desconto máx. ${i.desconto_max_pct}%)`).join('; '),
@@ -155,6 +156,21 @@ export async function avaliarRegras(conn, { cliente, tabela, itens, total }) {
       add(ocorrencia(regras, 'CREDITO_EXCEDIDO',
         `Pedido de ${fmt(total)} e crédito disponível de ${fmt(disponivel)} (limite ${fmt(fin.limite_credito)} − títulos em aberto ${fmt(fin.saldo_aberto)}).`));
     }
+  }
+
+  // Desconto sem desconto vigente para o produto hoje (migração 018): fora da vigência cadastrada em Preços, ou produto
+  // sem desconto máximo. Vale para qualquer pedido; por decisão do dono do produto, vai para aprovação do gerente.
+  const foraVigencia = itens.filter((i) => i.desconto_vigente === false && round2(i.preco_unitario) < round2(i.preco_tabela));
+  if (foraVigencia.length) {
+    const dataBr = (d) => String(d).slice(0, 10).split('-').reverse().join('/');
+    add(ocorrencia(regras, 'DESCONTO_FORA_VIGENCIA',
+      foraVigencia.map((i) => {
+        const pct = round2((1 - i.preco_unitario / i.preco_tabela) * 100);
+        const quando = i.desconto_fim && String(i.desconto_fim).slice(0, 10) < hoje ? ` (o último venceu em ${dataBr(i.desconto_fim)})`
+          : i.desconto_inicio && String(i.desconto_inicio).slice(0, 10) > hoje ? ` (o próximo começa em ${dataBr(i.desconto_inicio)})` : '';
+        return `${i.descricao}: desconto de ${String(pct).replace('.', ',')}% e não há desconto vigente para este produto hoje${quando}`;
+      }).join('; '),
+      { produtos: foraVigencia.map((i) => i.produto_id) }));
   }
 
   const bloqueios = lista.filter((o) => o.efeito === 'BLOQUEIO');

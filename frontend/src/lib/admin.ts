@@ -131,6 +131,10 @@ export type ItemPreco = {
   preco_base: number;
   desconto_max_pct: number;
   preco_minimo: number;
+  // vigência do desconto máximo (vazio = vale sempre); fora dela o desconto máximo vale 0% nos pedidos
+  desconto_inicio?: string | null;
+  desconto_fim?: string | null;
+  desconto_vigente?: boolean;
   ativo: boolean;
 };
 

@@ -172,6 +172,70 @@ describe('Critério 2 — repetir último pedido com mudanças de preço e dispo
   });
 });
 
+describe('Repetir pedido com validade e desconto com vigência (migração 018)', () => {
+  const repetir = (id) => post(`/api/pedidos/${id}/repetir`, 'rep_a', { chave_idempotencia: randomUUID() });
+  const idade = (id, dias) => sql('UPDATE pedidos SET created_at = ?, criado_em = ? WHERE id = ?', [`${diasAtras(dias)} 10:00:00`, `${diasAtras(dias)} 10:00:00`, id]);
+  const foraVigencia = (p) => p.regras_resultado.ocorrencias.filter((o) => o.regra === 'DESCONTO_FORA_VIGENCIA');
+  const vigenciaP1 = (inicio, fim) => sql('UPDATE tabela_preco_itens SET desconto_inicio = ?, desconto_fim = ? WHERE produto_id = ?', [inicio, fim, ids.p1]);
+
+  test('preço da tabela atual com o mesmo % de desconto; desconto vigente não pede aprovação', async () => {
+    await dadosSapOk();
+    const origem = (await post('/api/pedidos', 'rep_a', pedidoValido(ids, { cliente_id: ids.cliA2, observacao: 'Pedido de compra 77', observacao_interna: 'Ligar antes',
+      itens: [{ produto_id: ids.p1, quantidade: 2, preco_unitario: 95 }] }))).data.pedido;
+    assert.equal(origem.observacao_interna, 'Ligar antes');
+    await idade(origem.id, 20);
+    await sql('UPDATE tabela_preco_itens SET preco_base = 110 WHERE produto_id = ?', [ids.p1]);
+    try {
+      const r = await repetir(origem.id);
+      assert.equal(r.status, 201, JSON.stringify(r.data));
+      assert.equal(r.data.pedido.itens[0].preco_unitario, 104.5); // 110 − 5%
+      assert.deepEqual([r.data.pedido.observacao, r.data.pedido.observacao_interna], ['Pedido de compra 77', 'Ligar antes']);
+      assert.deepEqual(foraVigencia(r.data.pedido), []); // P1 sem datas: o desconto de 10% vale sempre
+    } finally {
+      await sql('UPDATE tabela_preco_itens SET preco_base = 100 WHERE produto_id = ?', [ids.p1]);
+    }
+  });
+
+  test('desconto fora da vigência pede aprovação do gerente em qualquer pedido; sem desconto, não', async () => {
+    await dadosSapOk();
+    await vigenciaP1(diasAtras(40), diasAtras(10)); // venceu há 10 dias
+    try {
+      const opcoes = (await get(`/api/comercial/opcoes-pedido?cliente_id=${ids.cliA2}`, 'rep_a')).data;
+      const p1 = opcoes.produtos.find((p) => p.id === ids.p1);
+      assert.deepEqual([p1.desconto_vigente, p1.desconto_max_pct, p1.preco_minimo], [false, 0, 100]);
+      const corpo = pedidoValido(ids, { cliente_id: ids.cliA2, itens: [{ produto_id: ids.p1, quantidade: 1, preco_unitario: 95 }] });
+      const recusado = await post('/api/pedidos', 'rep_a', corpo);
+      assert.equal(recusado.status, 409);
+      assert.equal(recusado.data.codigo, 'REQUER_APROVACAO');
+      const oc = recusado.data.regras.filter((o) => o.regra === 'DESCONTO_FORA_VIGENCIA');
+      assert.equal(oc.length, 1);
+      assert.match(oc[0].mensagem, /desconto de 5% e não há desconto vigente.*venceu em/);
+      assert.ok(!recusado.data.regras.some((o) => o.regra === 'DESCONTO_ACIMA_MAXIMO'), 'não repete o mesmo item como aviso');
+      const semDesconto = await post('/api/pedidos/avaliar', 'rep_a', { ...corpo, itens: [{ produto_id: ids.p1, quantidade: 1, preco_unitario: 100 }] });
+      assert.ok(!semDesconto.data.avaliacao.ocorrencias.some((o) => o.regra === 'DESCONTO_FORA_VIGENCIA'));
+      const pedido = await post('/api/pedidos', 'rep_a', { ...corpo, solicitar_aprovacao: true, justificativa: 'Condição negociada' });
+      assert.equal(pedido.status, 201, JSON.stringify(pedido.data));
+      assert.equal(pedido.data.pedido.status, 'AGUARDANDO_APROVACAO');
+      assert.ok((await get('/api/aprovacoes', 'ger')).data.aprovacoes.some((a) => a.id === pedido.data.pedido.id));
+      // repetir um pedido com desconto quando o desconto não está mais vigente: avisa na revisão e pede aprovação
+      await vigenciaP1(null, null);
+      const origem = (await post('/api/pedidos', 'rep_a', { ...corpo, numero_interno: `R${Date.now() % 1e9}` })).data.pedido;
+      await vigenciaP1(diasAtras(40), diasAtras(10));
+      const rep = await repetir(origem.id);
+      assert.equal(rep.status, 201, JSON.stringify(rep.data));
+      assert.equal(foraVigencia(rep.data.pedido).length, 1);
+      assert.ok(rep.data.pedido.revalidacao.alteracoes.some((a) => a.tipo === 'DESCONTO_FORA_VIGENCIA'));
+      // depois da validade do repetir (60 dias) não repete
+      await idade(origem.id, 61);
+      const vencido = await repetir(origem.id);
+      assert.equal(vencido.status, 409);
+      assert.match(vencido.data.message, /até 60 dias/);
+    } finally {
+      await vigenciaP1(null, null);
+    }
+  });
+});
+
 describe('Critério 3 — regras comerciais', () => {
   const avaliar = async (extra) => (await post('/api/pedidos/avaliar', 'rep_a', pedidoValido(ids, extra))).data;
   const regrasDe = (av) => av.avaliacao.ocorrencias.map((o) => `${o.regra}:${o.efeito}`);

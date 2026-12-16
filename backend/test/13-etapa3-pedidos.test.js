@@ -77,7 +77,9 @@ describe('Etapa 3 — regras como aviso (sem aprovação nem bloqueio)', () => {
   test('migração 009 deixa todas as regras em AVISO e marca o que o Comercial confere', async () => {
     const regras = await sql('SELECT codigo, efeito, responsavel FROM regras_comerciais');
     assert.ok(regras.length >= 9);
-    assert.ok(regras.every((r) => r.efeito === 'AVISO'), JSON.stringify(regras));
+    // Exceção (migração 018): desconto fora da vigência pede aprovação do gerente.
+    assert.ok(regras.filter((r) => r.codigo !== 'DESCONTO_FORA_VIGENCIA').every((r) => r.efeito === 'AVISO'), JSON.stringify(regras));
+    assert.equal(regras.find((r) => r.codigo === 'DESCONTO_FORA_VIGENCIA').efeito, 'APROVACAO');
     for (const c of ['ESTOQUE_INSUFICIENTE', 'ESTOQUE_INDISPONIVEL', 'CREDITO_EXCEDIDO', 'CREDITO_INDISPONIVEL', 'TITULOS_VENCIDOS', 'TITULOS_INDISPONIVEL']) {
       assert.equal(regras.find((r) => r.codigo === c).responsavel, 'COMERCIAL', c);
     }

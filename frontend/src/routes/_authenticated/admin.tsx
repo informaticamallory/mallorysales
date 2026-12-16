@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppLayout } from "@/components/app-layout";
 import { AbaCbsIbs } from "@/components/admin/cbs-ibs";
+import { AbaCondicoes } from "@/components/admin/condicoes";
 import { AbaNcm } from "@/components/admin/ncm";
 import { AbaNotificacoes } from "@/components/admin/notificacoes";
 import { AbaPrecos } from "@/components/admin/precos";
@@ -24,6 +25,7 @@ const ABAS = [
   { chave: "precos", label: "Preços", icone: "ri-price-tag-3-line" },
   { chave: "ncm", label: "NCM e IPI", icone: "ri-file-list-3-line" },
   { chave: "cbs-ibs", label: "CBS e IBS", icone: "ri-percent-line" },
+  { chave: "condicoes", label: "Condições de pagamento", curto: "Condições", icone: "ri-calendar-check-line" },
   { chave: "notificacoes", label: "Notificações", icone: "ri-mail-send-line" },
 ] as const;
 type Aba = (typeof ABAS)[number]["chave"];
@@ -100,6 +102,7 @@ function AdminPage() {
         {aba === "precos" && <AbaPrecos />}
         {aba === "ncm" && <AbaNcm />}
         {aba === "cbs-ibs" && <AbaCbsIbs />}
+        {aba === "condicoes" && <AbaCondicoes />}
         {aba === "notificacoes" && <AbaNotificacoes />}
       </div>
     </AppLayout>

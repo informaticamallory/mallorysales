@@ -17,6 +17,7 @@ import {
   listasComerciais, produtosDaTabela, rotuloVendedor, tabelaDoCliente, TIPOS_FRETE, vendedorDoPedido,
 } from './comercialService.js';
 import { avaliarRegras, hashComercial } from './regrasService.js';
+import { configRepetir } from './condicaoService.js';
 
 export const STATUS_EDITAVEIS = ['RASCUNHO', 'AGUARDANDO_APROVACAO', 'REPROVADO', 'PENDENTE_TXT', 'ERRO_SAP', 'ORCAMENTO'];
 // Mantido por compatibilidade (Fase 0): status em que o pedido já saiu para o SAP ou foi encerrado.
@@ -299,6 +300,7 @@ async function montarItens(conn, tabelaId, itensEntrada) {
       preco_tabela: precoTabela,
       preco_minimo: produto.preco_minimo,
       desconto_max_pct: produto.desconto_max_pct,
+      desconto_vigente: produto.desconto_vigente, desconto_inicio: produto.desconto_inicio, desconto_fim: produto.desconto_fim,
       preco_unitario: precoUnitario,
       desconto_pct: precoTabela > 0 ? round2((descontoUnit / precoTabela) * 100) : 0,
       desconto_valor: round2(descontoUnit * quantidade),
@@ -365,6 +367,7 @@ async function validarCabecalho(conn, usuario, body, cliente, { exigirNumero }) 
       data_entrega: dataOpcional(body.data_entrega, 'Data de entrega'),
       validade_orcamento: dataOpcional(body.validade_orcamento, 'Validade do orçamento'),
       observacao: texto(body.observacao ?? body.observacoes) || null,
+      observacao_interna: texto(body.observacao_interna).slice(0, 2000) || null,
     },
     tabela,
   };
@@ -377,6 +380,13 @@ async function montarDocumento(conn, usuario, body, cliente, opcoes) {
   const total = round2(itens.reduce((s, i) => s + i.valor_total, 0));
   const avaliacao = await avaliarRegras(conn, { cliente, tabela, itens, total });
   return { cabecalho, itens, total, avaliacao, hash: hashComercial(cabecalho, itens) };
+}
+
+// Dias desde a data do pedido de origem (validade do repetir pedido, Admin → Condições de pagamento).
+function diasDesde(data, hoje) {
+  const d = String(data ?? '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return 0;
+  return Math.max(0, Math.round((Date.parse(`${hoje}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 86_400_000));
 }
 
 export async function avaliarPedido(usuario, body) {
@@ -489,12 +499,12 @@ export async function criarPedido(usuario, body, { origem = 'WEB', detalheCriaca
         (numero_interno, cliente_id, vendedor_id, codigo_representante_sap, tabela_preco_id, status, origem,
          condicao_pagamento, data_entrega, observacao, observacoes, valor_total, total, user_id, data_pedido,
          data_faturamento, vendedor, tipo_pedido, tipo_frete, tabela_preco, pedido_orcamento, chave_idempotencia,
-         validade_orcamento, regras_resultado, versao)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+         validade_orcamento, regras_resultado, observacao_interna, versao)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       [c.numero_interno, c.cliente_id, c.vendedor_id, c.codigo_representante_sap, c.tabela_preco_id, destino.status, origem,
         c.condicao_pagamento, c.data_entrega, c.observacao, c.observacao, doc.total, doc.total, usuario.id, dataPedidoAgora(),
         c.data_faturamento, c.vendedor, c.tipo_pedido, c.tipo_frete, c.tabela_preco, acao === 'orcamento' ? 1 : 0, chave,
-        acao === 'orcamento' ? c.validade_orcamento : null, JSON.stringify(doc.avaliacao)],
+        acao === 'orcamento' ? c.validade_orcamento : null, JSON.stringify(doc.avaliacao), c.observacao_interna],
     );
     pedidoId = result.insertId;
     await inserirItens(conn, pedidoId, doc.itens);
@@ -553,6 +563,7 @@ export async function atualizarPedido(usuario, id, body) {
               tabela_preco_id = ?, condicao_pagamento = ?, data_entrega = ?, observacao = ?, observacoes = ?,
               valor_total = ?, total = ?, data_faturamento = ?, vendedor = ?, tipo_pedido = ?, tipo_frete = ?,
               tabela_preco = ?, validade_orcamento = ?, status = ?, versao = ?, regras_resultado = ?,
+              observacao_interna = ?,
               revalidacao = IF(? = 'RASCUNHO', revalidacao, NULL),
               aprovacao_id = IF(?, aprovacao_id, NULL), aprovacao_hash = IF(?, aprovacao_hash, NULL),
               erro_mensagem = IF(? = 'ERRO_SAP', erro_mensagem, NULL)
@@ -560,6 +571,7 @@ export async function atualizarPedido(usuario, id, body) {
       [c.numero_interno, c.vendedor_id, c.codigo_representante_sap, c.tabela_preco_id, c.condicao_pagamento, c.data_entrega,
         c.observacao, c.observacao, doc.total, doc.total, c.data_faturamento, c.vendedor, c.tipo_pedido, c.tipo_frete,
         c.tabela_preco, atual.pedido_orcamento ? c.validade_orcamento : null, destino.status, versao, JSON.stringify(doc.avaliacao),
+        c.observacao_interna,
         destino.status, manter, manter, destino.status, atual.id],
     );
     await conn.query('DELETE FROM pedido_itens WHERE pedido_id = ?', [atual.id]);
@@ -597,6 +609,8 @@ export async function avaliarPedidoGravado(conn, pedido) {
       // sem preço vigente para o item: o mínimo do momento da gravação continua valendo para a regra de desconto
       preco_minimo: atual ? atual.preco_minimo : Number(i.preco_tabela) * (1 - Number(i.desconto_pct) / 100),
       desconto_max_pct: atual ? atual.desconto_max_pct : Number(i.desconto_pct),
+      // sem preço vigente para o item: não há como conferir a vigência agora; vale o que foi gravado
+      desconto_vigente: atual ? atual.desconto_vigente : true, desconto_inicio: atual?.desconto_inicio ?? null, desconto_fim: atual?.desconto_fim ?? null,
     };
   });
   const total = round2(itens.reduce((s, i) => s + i.valor_total, 0));
@@ -658,8 +672,9 @@ export async function filaAprovacoes(usuario, searchParams) {
       WHERE ${condicoes.join(' AND ')}
       ORDER BY ${pendentes ? 'a.solicitado_em' : 'a.decidido_em DESC'} LIMIT 300`, params);
   // Etapa 3: com todas as regras em AVISO a aprovação fica fora de uso; o menu só mostra "Aprovações" se houver
-  // regra exigindo aprovação ou pedido ainda aguardando decisão.
-  const [[uso]] = await getPool().query("SELECT COUNT(*) AS n FROM regras_comerciais WHERE efeito = 'APROVACAO'");
+  // regra exigindo aprovação ou pedido ainda aguardando decisão. DESCONTO_FORA_VIGENCIA (migração 018) nasce
+  // em APROVACAO, mas só pede o menu quando houver pedido aguardando.
+  const [[uso]] = await getPool().query("SELECT COUNT(*) AS n FROM regras_comerciais WHERE efeito = 'APROVACAO' AND codigo <> 'DESCONTO_FORA_VIGENCIA'");
   return {
     situacao: pendentes ? 'pendentes' : 'decididas',
     em_uso: Number(uso?.n ?? 0) > 0 || (pendentes && rows.length > 0),
@@ -735,6 +750,14 @@ async function copiarParaRascunho(conn, usuario, origem, { tipo, chave }) {
   if (pt) problemas.push(pt);
   if (problemas.length) throw badRequest(problemas.join(' '), { problemas });
 
+  // Repetição: só até a validade do Admin (preço, desconto e condição de pagamento). Depois dela, pedido novo.
+  const repetindo = tipo === 'REPETICAO';
+  if (repetindo) {
+    const { repetir_validade_dias: validade } = await configRepetir(conn);
+    const dias = diasDesde(origem.created_at ?? origem.criado_em, hojeOperacao());
+    if (dias > validade) throw conflict(`Este pedido é de ${dias} dias atrás e só é possível repetir pedidos de até ${validade} dias. Lance um pedido novo.`);
+  }
+
   const catalogo = new Map((await produtosDaTabela(conn, tabela.id)).map((p) => [Number(p.id), p]));
   const [itensOrigem] = await conn.query('SELECT * FROM pedido_itens WHERE pedido_id = ? ORDER BY id', [origem.id]);
   const alteracoes = [];
@@ -750,16 +773,25 @@ async function copiarParaRascunho(conn, usuario, origem, { tipo, chave }) {
       continue;
     }
     const precoAnterior = Number(io.preco_unitario);
-    const precoUnit = round2(Math.min(precoAnterior, p.preco_base));
+    // Repetição: preço sempre da tabela atual, com o mesmo % de desconto do pedido de origem.
+    // Orçamento convertido: mantém o preço praticado, limitado ao preço de tabela atual.
+    const precoUnit = repetindo
+      ? round2(p.preco_base * (1 - Math.min(100, Math.max(0, Number(io.desconto_pct) || 0)) / 100))
+      : round2(Math.min(precoAnterior, p.preco_base));
     if (Number(io.preco_tabela) !== p.preco_base) {
       alteracoes.push({ tipo: 'PRECO', produto_id: p.id, descricao: p.descricao, anterior: Number(io.preco_tabela), atual: p.preco_base,
         mensagem: `${p.descricao}: preço de tabela ${fmt(io.preco_tabela)} → ${fmt(p.preco_base)}.` });
     }
     if (precoUnit !== precoAnterior) {
       alteracoes.push({ tipo: 'PRECO_PRATICADO', produto_id: p.id, descricao: p.descricao, anterior: precoAnterior, atual: precoUnit,
-        mensagem: `${p.descricao}: preço praticado ajustado de ${fmt(precoAnterior)} para o preço de tabela ${fmt(precoUnit)}.` });
+        mensagem: repetindo
+          ? `${p.descricao}: preço ${fmt(precoAnterior)} → ${fmt(precoUnit)} (tabela atual${Number(io.desconto_pct) > 0 ? ` com o mesmo desconto de ${String(Number(io.desconto_pct)).replace('.', ',')}%` : ''}).`
+          : `${p.descricao}: preço praticado ajustado de ${fmt(precoAnterior)} para o preço de tabela ${fmt(precoUnit)}.` });
     }
-    if (precoUnit < p.preco_minimo) {
+    if (precoUnit < p.preco_base && !p.desconto_vigente) {
+      alteracoes.push({ tipo: 'DESCONTO_FORA_VIGENCIA', produto_id: p.id, descricao: p.descricao,
+        mensagem: `${p.descricao}: não há desconto vigente hoje para este produto. Com desconto, o pedido precisa de aprovação do gerente; sem desconto, use o preço de tabela ${fmt(p.preco_base)}.` });
+    } else if (precoUnit < p.preco_minimo) {
       alteracoes.push({ tipo: 'DESCONTO', produto_id: p.id, descricao: p.descricao,
         mensagem: `${p.descricao}: ${fmt(precoUnit)} ficou abaixo do mínimo atual ${fmt(p.preco_minimo)} (confira o preço).` });
     }
@@ -767,6 +799,7 @@ async function copiarParaRascunho(conn, usuario, origem, { tipo, chave }) {
     itens.push({
       produto_id: p.id, descricao: p.descricao, grupo: p.grupo, codigo: p.codigo_sap, quantidade: Number(io.quantidade),
       preco_tabela: p.preco_base, preco_minimo: p.preco_minimo, desconto_max_pct: p.desconto_max_pct, preco_unitario: precoUnit,
+      desconto_vigente: p.desconto_vigente, desconto_inicio: p.desconto_inicio, desconto_fim: p.desconto_fim,
       desconto_pct: p.preco_base > 0 ? round2((descontoUnit / p.preco_base) * 100) : 0,
       desconto_valor: round2(descontoUnit * Number(io.quantidade)), valor_total: round2(precoUnit * Number(io.quantidade)),
     });
@@ -797,12 +830,12 @@ async function copiarParaRascunho(conn, usuario, origem, { tipo, chave }) {
       (numero_interno, cliente_id, vendedor_id, codigo_representante_sap, tabela_preco_id, status, origem,
        condicao_pagamento, data_entrega, observacao, observacoes, valor_total, total, user_id, data_pedido, data_faturamento,
        vendedor, tipo_pedido, tipo_frete, tabela_preco, pedido_orcamento, chave_idempotencia, regras_resultado, revalidacao,
-       versao, orcamento_origem_id, repete_pedido_id)
-     VALUES (NULL, ?, ?, ?, ?, 'RASCUNHO', 'WEB', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?)`,
+       versao, orcamento_origem_id, repete_pedido_id, observacao_interna)
+     VALUES (NULL, ?, ?, ?, ?, 'RASCUNHO', 'WEB', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?, ?)`,
     [cliente.id, vendedor.id, vendedor.codigo_representante_sap, tabela.id, condicao, origem.observacao ?? null, origem.observacao ?? null,
       total, total, usuario.id, dataPedidoAgora(), hojeOperacao(), rotuloVendedor(vendedor), tipoPedido, origem.tipo_frete ?? 'CIF', tabela.nome, chave,
       JSON.stringify(avaliacao), JSON.stringify(revalidacao),
-      tipo === 'ORCAMENTO' ? origem.id : null, tipo === 'REPETICAO' ? origem.id : null],
+      tipo === 'ORCAMENTO' ? origem.id : null, repetindo ? origem.id : null, origem.observacao_interna ?? null],
   );
   await inserirItens(conn, r.insertId, itens);
   return { id: r.insertId, revalidacao };

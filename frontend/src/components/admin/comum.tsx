@@ -73,7 +73,8 @@ const CAMPO: Record<string, string> = {
   codigo_sap: "Código", descricao: "Descrição", unidade: "Unidade", categoria: "Grupo", ncm_codigo: "NCM",
   preco_base: "Preço base", desconto_max_pct: "Desconto máximo (%)", tabela_preco_id: "Tabela (id)", produto_id: "Produto (id)",
   vigencia_inicio: "Início", vigencia_fim: "Fim", aliquota: "Alíquota (%)", observacao: "Observação", tributo: "Tributo",
-  motivo: "Motivo", codigo: "Código", emails: "E-mails",
+  motivo: "Motivo", codigo: "Código", emails: "E-mails", prazo_medio_dias: "Prazo médio (dias)", ordem: "Ordem", valor: "Valor",
+  desconto_inicio: "Desconto vale de", desconto_fim: "Desconto vale até",
 };
 const PERFIL: Record<string, string> = { VENDEDOR: "Representante", GERENTE: "Comercial", ADMIN: "Admin" };
 
@@ -81,7 +82,7 @@ function valorTexto(v: unknown, chave?: string) {
   if (v === null || v === undefined || v === "") return "vazio";
   if (chave && ["ativo", "ativa"].includes(chave)) return v === 1 || v === true || v === "1" ? "sim" : "não";
   if (chave === "perfil" && typeof v === "string") return PERFIL[v] ?? v;
-  if (chave && ["vigencia_inicio", "vigencia_fim"].includes(chave) && typeof v === "string") return v.slice(0, 10).split("-").reverse().join("/");
+  if (chave && ["vigencia_inicio", "vigencia_fim", "desconto_inicio", "desconto_fim"].includes(chave) && typeof v === "string") return v.slice(0, 10).split("-").reverse().join("/");
   if (chave === "motivo" && v === "nova vigência") return "encerrada por nova vigência";
   if (Array.isArray(v)) return v.length ? v.join(", ") : "vazio";
   if (typeof v === "object") return JSON.stringify(v);

@@ -5,6 +5,7 @@ import * as admin from './services/adminCadastrosService.js';
 import * as anexos from './services/anexoService.js';
 import * as cadastros from './services/cadastroService.js';
 import * as clienteCadastro from './services/clienteCadastroService.js';
+import * as condicoes from './services/condicaoService.js';
 import * as grupos from './services/grupoService.js';
 import * as indicadores from './services/indicadoresService.js';
 import * as metas from './services/metaService.js';
@@ -125,6 +126,11 @@ rota('GET', '/api/admin/cbs-ibs', async ({ usuario, url }) => [200, await admin.
 rota('POST', '/api/admin/cbs-ibs', async ({ usuario, body }) => [201, await admin.criarCbsIbs(usuario, body)], { comBody: true });
 rota('(?:PUT|PATCH)', '/api/admin/cbs-ibs/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await admin.alterarCbsIbs(usuario, params.id, body)], { comBody: true });
 rota('DELETE', '/api/admin/cbs-ibs/(?<id>\\d+)', async ({ usuario, params }) => [200, await admin.excluirCbsIbs(usuario, params.id)]);
+rota('GET', '/api/admin/condicoes-pagamento', async ({ usuario }) => [200, await condicoes.listarCondicoes(usuario)]);
+rota('POST', '/api/admin/condicoes-pagamento', async ({ usuario, body }) => [201, await condicoes.criarCondicao(usuario, body)], { comBody: true });
+rota('(?:PUT|PATCH)', '/api/admin/condicoes-pagamento/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await condicoes.alterarCondicao(usuario, params.id, body)], { comBody: true });
+rota('GET', '/api/admin/config-repetir', async ({ usuario }) => [200, await condicoes.obterConfigRepetir(usuario)]);
+rota('(?:PUT|PATCH)', '/api/admin/config-repetir', async ({ usuario, body }) => [200, await condicoes.salvarConfigRepetir(usuario, body)], { comBody: true });
 
 // ── Dados comerciais ──────────────────────────────────────────────────────
 rota('GET', '/api/comercial/listas', async () => [200, await listasComerciais()]);

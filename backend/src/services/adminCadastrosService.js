@@ -9,6 +9,7 @@ import { badRequest, conflict, notFound } from '../utils/http.js';
 import { dataValida, hojeOperacao } from '../utils/datas.js';
 import { exigirAdmin } from './acesso.js';
 import { CAMPOS_MEDIDAS, igualMedida, saidaMedida, valorMedida } from './produtoMedidas.js';
+import { descontoNaData } from './comercialService.js';
 
 const texto = (v) => (v == null ? '' : String(v).trim());
 const textoOuNull = (v) => texto(v) || null;
@@ -564,8 +565,9 @@ export async function listarItensTabela(usuario, tabelaId) {
   const id = idPositivo(tabelaId, 'Tabela de preço');
   const [[tabela]] = await getPool().query('SELECT * FROM tabelas_preco WHERE id = ?', [id]);
   if (!tabela) throw notFound('Tabela de preço não encontrada.');
+  const hoje = hojeOperacao();
   const [rows] = await getPool().query(
-    `SELECT i.id, i.produto_id, i.preco_base, i.desconto_max_pct, i.ativo, i.atualizado_em,
+    `SELECT i.id, i.produto_id, i.preco_base, i.desconto_max_pct, i.desconto_inicio, i.desconto_fim, i.ativo, i.atualizado_em,
             p.codigo_sap AS produto_codigo, COALESCE(p.descricao, p.nome) AS produto_descricao, p.unidade, p.ativo AS produto_ativo
        FROM tabela_preco_itens i JOIN produtos p ON p.id = i.produto_id
       WHERE i.tabela_preco_id = ? ORDER BY produto_descricao`,
@@ -578,6 +580,9 @@ export async function listarItensTabela(usuario, tabelaId) {
       preco_base: Number(r.preco_base),
       desconto_max_pct: Number(r.desconto_max_pct),
       preco_minimo: Math.round(Number(r.preco_base) * (1 - Number(r.desconto_max_pct) / 100) * 100) / 100,
+      desconto_inicio: r.desconto_inicio ? String(r.desconto_inicio).slice(0, 10) : null,
+      desconto_fim: r.desconto_fim ? String(r.desconto_fim).slice(0, 10) : null,
+      desconto_vigente: descontoNaData(r, hoje).desconto_vigente,
       ativo: Boolean(r.ativo),
       produto_ativo: Boolean(r.produto_ativo),
     })),
@@ -601,22 +606,34 @@ export async function salvarItemTabela(usuario, tabelaId, body) {
       desconto_max_pct: body.desconto_max_pct !== undefined
         ? numero(body.desconto_max_pct, 'o desconto máximo (%)', { min: 0, max: 100, casas: 2 })
         : Number(atual?.desconto_max_pct ?? 0),
+      // vigência do desconto máximo (vazio = vale sempre); fora dela o desconto máximo vale 0%
+      desconto_inicio: body.desconto_inicio !== undefined ? data(body.desconto_inicio, 'o início do desconto', { obrigatorio: false })
+        : (atual?.desconto_inicio ? String(atual.desconto_inicio).slice(0, 10) : null),
+      desconto_fim: body.desconto_fim !== undefined ? data(body.desconto_fim, 'o fim do desconto', { obrigatorio: false })
+        : (atual?.desconto_fim ? String(atual.desconto_fim).slice(0, 10) : null),
       ativo: booleano(body.ativo, atual ? Boolean(atual.ativo) : true) ? 1 : 0,
     };
     if (!Number.isFinite(novo.preco_base)) throw badRequest('Informe o preço.');
+    if (novo.desconto_inicio && novo.desconto_fim && novo.desconto_fim < novo.desconto_inicio) throw badRequest('O fim do desconto não pode ser antes do início.');
     if (novo.ativo && !produto.ativo) throw badRequest('O produto está inativo. Ative o produto antes de colocá-lo à venda nesta tabela.');
     let itemId = atual?.id;
     if (!atual) {
       const [r] = await conn.query(
-        'INSERT INTO tabela_preco_itens (tabela_preco_id, produto_id, preco_base, desconto_max_pct, ativo) VALUES (?, ?, ?, ?, ?)',
-        [id, produtoId, novo.preco_base, novo.desconto_max_pct, novo.ativo],
+        'INSERT INTO tabela_preco_itens (tabela_preco_id, produto_id, preco_base, desconto_max_pct, desconto_inicio, desconto_fim, ativo) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, produtoId, novo.preco_base, novo.desconto_max_pct, novo.desconto_inicio, novo.desconto_fim, novo.ativo],
       );
       itemId = r.insertId;
       await registrarEvento(conn, usuario, 'preco', itemId, 'CRIADO', null, { tabela_preco_id: id, produto_id: produtoId, ...novo });
     } else {
-      const antes = { preco_base: Number(atual.preco_base), desconto_max_pct: Number(atual.desconto_max_pct), ativo: atual.ativo };
-      if (antes.preco_base !== novo.preco_base || antes.desconto_max_pct !== novo.desconto_max_pct || Number(antes.ativo) !== novo.ativo) {
-        await conn.query('UPDATE tabela_preco_itens SET preco_base = ?, desconto_max_pct = ?, ativo = ? WHERE id = ?', [novo.preco_base, novo.desconto_max_pct, novo.ativo, itemId]);
+      const antes = {
+        preco_base: Number(atual.preco_base), desconto_max_pct: Number(atual.desconto_max_pct),
+        desconto_inicio: atual.desconto_inicio ? String(atual.desconto_inicio).slice(0, 10) : null,
+        desconto_fim: atual.desconto_fim ? String(atual.desconto_fim).slice(0, 10) : null, ativo: atual.ativo,
+      };
+      if (antes.preco_base !== novo.preco_base || antes.desconto_max_pct !== novo.desconto_max_pct || Number(antes.ativo) !== novo.ativo
+          || antes.desconto_inicio !== novo.desconto_inicio || antes.desconto_fim !== novo.desconto_fim) {
+        await conn.query('UPDATE tabela_preco_itens SET preco_base = ?, desconto_max_pct = ?, desconto_inicio = ?, desconto_fim = ?, ativo = ? WHERE id = ?',
+          [novo.preco_base, novo.desconto_max_pct, novo.desconto_inicio, novo.desconto_fim, novo.ativo, itemId]);
         await registrarEvento(conn, usuario, 'preco', itemId, 'ALTERADO', { tabela_preco_id: id, produto_id: produtoId, ...antes }, novo);
       }
     }

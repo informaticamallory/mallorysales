@@ -27,7 +27,15 @@ export function AppLayout({ children, title }: { children: React.ReactNode; titl
   const navigate = useNavigate();
   const [user, setUser] = useState<{ email: string; name: string; perfil?: string } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // Cada página monta o layout de novo: a escolha "recolher menu" fica guardada no navegador até clicar outra vez.
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState(() => {
+    try { return localStorage.getItem("menu_recolhido") === "1"; } catch { return false; }
+  });
+  const setSidebarCollapsed = (f: (v: boolean) => boolean) => setSidebarCollapsedState((v) => {
+    const novo = f(v);
+    try { localStorage.setItem("menu_recolhido", novo ? "1" : "0"); } catch { /* navegador sem armazenamento */ }
+    return novo;
+  });
   const [menuUsuario, setMenuUsuario] = useState(false);
   // Etapa 3: com as regras em aviso a aprovação fica fora de uso; "Aprovações" só aparece se voltar a ser usada.
   const [aprovacoesEmUso, setAprovacoesEmUso] = useState(false);

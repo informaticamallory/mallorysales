@@ -1,7 +1,8 @@
 // Etapa 5: aba "Metas" do Dashboard — meta, realizado e saldo (Quantidade / Valor / Margem), lista com % atingido e,
 // para Comercial/Admin, o cadastro (Nova meta / Editar / Desativar em modal). Sem página própria no menu.
 // Margem: o realizado é indisponível (sem custo de produto) — a tela nunca mostra 0.
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { CampoBusca } from "@/components/campo-busca";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -243,6 +244,13 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
     onError: (e: Error) => setErro(e.message),
   });
 
+  const opcoesClientes = useMemo(() => opcoes.polos.map((p) => ({
+    valor: String(p.id), rotulo: p.nome,
+    detalhe: [p.razao_social !== p.nome ? p.razao_social : "", p.cnpj ?? "", p.cidade ? `${p.cidade}${p.uf ? `/${p.uf}` : ""}` : ""].filter(Boolean).join(" · ") || undefined,
+  })), [opcoes.polos]);
+  const opcoesProdutos = useMemo(() => opcoes.produtos.filter((p) => p.ativo || String(p.id) === produtoId)
+    .map((p) => ({ valor: String(p.id), rotulo: p.codigo ? `${p.codigo} — ${p.descricao}` : p.descricao })), [opcoes.produtos, produtoId]);
+
   const problemas: string[] = [];
   if (tipo === "CLIENTE" && !clienteId) problemas.push("Escolha o cliente.");
   if (tipo === "PRODUTO" && !produtoId) problemas.push("Escolha o produto.");
@@ -272,21 +280,17 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
         {meta && <p className="mt-1 text-xs text-muted-foreground">O tipo não muda. Para trocar, desative esta meta e crie outra.</p>}
       </div>
       {tipo === "CLIENTE" ? (
-        <label className="block"><span className={rotuloCls}>Cliente</span>
-          <select value={clienteId} onChange={(e) => setClienteId(e.target.value)} className={campo}>
-            <option value="">Selecione</option>
-            {opcoes.polos.map((p) => <option key={p.id} value={String(p.id)}>{p.nome}{p.cidade ? ` — ${p.cidade}${p.uf ? `/${p.uf}` : ""}` : ""}</option>)}
-          </select>
+        <div className="block"><span className={rotuloCls}>Cliente</span>
+          <CampoBusca classe={campo} rotuloAcessivel="cliente" valor={clienteId} onChange={setClienteId} placeholder="Digite nome, razão social, CNPJ ou cidade"
+            opcoes={opcoesClientes} />
           <span className="mt-1 block text-xs text-muted-foreground">Conta as vendas do cliente no período (pedidos que entram no realizado).</span>
-        </label>
+        </div>
       ) : (
         <>
-          <label className="block"><span className={rotuloCls}>Produto</span>
-            <select value={produtoId} onChange={(e) => setProdutoId(e.target.value)} className={campo}>
-              <option value="">Selecione</option>
-              {opcoes.produtos.filter((p) => p.ativo || String(p.id) === produtoId).map((p) => <option key={p.id} value={String(p.id)}>{p.codigo ? `${p.codigo} — ` : ""}{p.descricao}</option>)}
-            </select>
-          </label>
+          <div className="block"><span className={rotuloCls}>Produto</span>
+            <CampoBusca classe={campo} rotuloAcessivel="produto" valor={produtoId} onChange={setProdutoId} placeholder="Digite código ou descrição"
+              opcoes={opcoesProdutos} />
+          </div>
           <label className="block"><span className={rotuloCls}>Representante</span>
             <select value={vendedorId} onChange={(e) => setVendedorId(e.target.value)} className={campo}>
               <option value="">Selecione</option>

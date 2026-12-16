@@ -11,7 +11,17 @@ import { fmtMoney } from "@/lib/format";
 import { BotaoNovo, Busca, Cabecalho, campo, ErroLinha, IconeAcao, rotulo, Selo, Tabela, td, th, useHistorico } from "./comum";
 
 type FormTabela = { id?: number; codigo: string; nome: string; vigencia_inicio: string; vigencia_fim: string; ativa: boolean; confirmar_inativacao?: boolean };
-type FormItem = { produto_id: number | ""; descricao?: string; preco_base: string; desconto_max_pct: string; ativo: boolean; novo: boolean };
+type FormItem = { produto_id: number | ""; descricao?: string; preco_base: string; desconto_max_pct: string; desconto_inicio: string; desconto_fim: string; ativo: boolean; novo: boolean };
+
+// Situação do desconto hoje: sem desconto, sem datas (vale sempre), vigente, futuro ou vencido.
+function situacaoDesconto(i: ItemPreco) {
+  if (!(i.desconto_max_pct > 0)) return { texto: "Sem desconto", cor: "bg-slate-100 text-slate-600" };
+  if (!i.desconto_inicio && !i.desconto_fim) return { texto: "Sem datas: sempre vale", cor: "bg-emerald-100 text-emerald-700" };
+  if (i.desconto_vigente) return { texto: "Vigente", cor: "bg-emerald-100 text-emerald-700" };
+  const hoje = new Date().toLocaleDateString("sv-SE");
+  if (i.desconto_inicio && i.desconto_inicio > hoje) return { texto: "Ainda não começou", cor: "bg-sky-100 text-sky-700" };
+  return { texto: "Vencido", cor: "bg-amber-100 text-amber-800" };
+}
 
 const num = (v: string) => Number(String(v).replace(",", "."));
 
@@ -124,6 +134,7 @@ function ItensDaTabela({ tabelaId, onEditarTabela, onHistoricoTabela, onHistoric
   const salvar = useMutation({
     mutationFn: (f: FormItem) => adminApi.salvarItem(tabelaId, {
       produto_id: f.produto_id, preco_base: num(f.preco_base), desconto_max_pct: num(f.desconto_max_pct || "0"), ativo: f.ativo,
+      desconto_inicio: f.desconto_inicio || null, desconto_fim: f.desconto_fim || null,
     }),
     onSuccess: () => {
       toast.success("Preço salvo. Pedidos já gravados não mudam.");
@@ -149,7 +160,7 @@ function ItensDaTabela({ tabelaId, onEditarTabela, onHistoricoTabela, onHistoric
           <div className="flex gap-1.5">
             <IconeAcao icone="ri-history-line" titulo="Histórico da tabela" onClick={() => onHistoricoTabela(t)} />
             <IconeAcao icone="ri-edit-line" titulo="Editar tabela" onClick={() => onEditarTabela(t)} />
-            <button type="button" onClick={() => { salvar.reset(); setForm({ produto_id: "", preco_base: "", desconto_max_pct: "0", ativo: true, novo: true }); }}
+            <button type="button" onClick={() => { salvar.reset(); setForm({ produto_id: "", preco_base: "", desconto_max_pct: "0", desconto_inicio: "", desconto_fim: "", ativo: true, novo: true }); }}
               className="flex min-h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium hover:bg-slate-50">
               <i className="ri-add-line" /> Incluir produto
             </button>
@@ -158,9 +169,10 @@ function ItensDaTabela({ tabelaId, onEditarTabela, onHistoricoTabela, onHistoric
       )}
       <Busca valor={busca} onChange={setBusca} placeholder="Buscar produto nesta tabela" />
       {error && <ErroLinha mensagem={(error as Error).message} />}
-      <Tabela colunas={7} vazia={isLoading ? "Carregando..." : itens.length === 0 ? "Nenhum produto nesta tabela." : null}>
+      <Tabela colunas={8} vazia={isLoading ? "Carregando..." : itens.length === 0 ? "Nenhum produto nesta tabela." : null}>
         <thead className="bg-muted">
           <tr><th className={th}>Produto</th><th className={`${th} text-right`}>Preço base</th><th className={`${th} text-right`}>Desc. máx.</th>
+            <th className={th}>Vigência do desconto</th>
             <th className={`${th} text-right`}>Preço mínimo</th><th className={th}>Situação</th><th className={`${th} text-right`}>Ações</th></tr>
         </thead>
         {itens.length > 0 && (
@@ -173,12 +185,18 @@ function ItensDaTabela({ tabelaId, onEditarTabela, onHistoricoTabela, onHistoric
                 </td>
                 <td className={`${td} text-right tabular-nums`}>{fmtMoney(i.preco_base)}</td>
                 <td className={`${td} text-right tabular-nums`}>{i.desconto_max_pct.toLocaleString("pt-BR")}%</td>
+                <td className={td}>
+                  {(i.desconto_inicio || i.desconto_fim) && (
+                    <div className="whitespace-nowrap tabular-nums">{i.desconto_inicio ? dataBr(i.desconto_inicio) : "sem início"} a {i.desconto_fim ? dataBr(i.desconto_fim) : "sem fim"}</div>
+                  )}
+                  {(() => { const s = situacaoDesconto(i); return <span className={`mt-0.5 inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${s.cor}`}>{s.texto}</span>; })()}
+                </td>
                 <td className={`${td} text-right tabular-nums text-muted-foreground`}>{fmtMoney(i.preco_minimo)}</td>
                 <td className={td}><Selo ativo={i.ativo && i.produto_ativo} sim="À venda" nao="Fora de venda" /></td>
                 <td className={td}>
                   <div className="flex justify-end gap-1.5">
                     <IconeAcao icone="ri-history-line" titulo="Histórico do preço" onClick={() => onHistoricoItem(i)} />
-                    <IconeAcao icone="ri-edit-line" titulo="Editar preço" onClick={() => { salvar.reset(); setForm({ produto_id: i.produto_id, descricao: i.produto_descricao, preco_base: String(i.preco_base), desconto_max_pct: String(i.desconto_max_pct), ativo: i.ativo, novo: false }); }} />
+                    <IconeAcao icone="ri-edit-line" titulo="Editar preço" onClick={() => { salvar.reset(); setForm({ produto_id: i.produto_id, descricao: i.produto_descricao, preco_base: String(i.preco_base), desconto_max_pct: String(i.desconto_max_pct), desconto_inicio: i.desconto_inicio ?? "", desconto_fim: i.desconto_fim ?? "", ativo: i.ativo, novo: false }); }} />
                   </div>
                 </td>
               </tr>
@@ -202,7 +220,8 @@ function ItemModal({ form, setForm, existentes, salvando, erro, onSalvar }: {
   const disponiveis = useMemo(() => (data?.produtos ?? []).filter((p) => !existentes.has(p.id)), [data, existentes]);
   const preco = num(form.preco_base);
   const desc = num(form.desconto_max_pct || "0");
-  const faltando = form.produto_id === "" ? "Escolha o produto." : !(preco > 0) ? "Informe um preço maior que zero." : !(desc >= 0 && desc <= 100) ? "Desconto máximo entre 0 e 100%." : null;
+  const faltando = form.produto_id === "" ? "Escolha o produto." : !(preco > 0) ? "Informe um preço maior que zero." : !(desc >= 0 && desc <= 100) ? "Desconto máximo entre 0 e 100%."
+    : form.desconto_inicio && form.desconto_fim && form.desconto_fim < form.desconto_inicio ? "O fim do desconto não pode ser antes do início." : null;
   return (
     <Modal titulo={form.novo ? "Incluir produto na tabela" : "Editar preço"} subtitulo={form.descricao} onClose={() => setForm(null)} aviso={erro}
       rodape={<>
@@ -222,7 +241,16 @@ function ItemModal({ form, setForm, existentes, salvando, erro, onSalvar }: {
         <label className="block"><span className={rotulo}>Desconto máximo (%)</span>
           <input className={campo} inputMode="decimal" value={form.desconto_max_pct} onChange={(e) => set({ desconto_max_pct: e.target.value })} /></label>
       </div>
-      {preco > 0 && desc >= 0 && desc <= 100 && <p className="text-xs text-muted-foreground">Preço mínimo sem aprovação: {fmtMoney(Math.round(preco * (1 - desc / 100) * 100) / 100)}</p>}
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block"><span className={rotulo}>Desconto vale de</span>
+          <input type="date" className={campo} value={form.desconto_inicio} onChange={(e) => set({ desconto_inicio: e.target.value })} /></label>
+        <label className="block"><span className={rotulo}>até</span>
+          <input type="date" className={campo} value={form.desconto_fim} onChange={(e) => set({ desconto_fim: e.target.value })} /></label>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Sem datas, o desconto vale sempre. Fora das datas, o desconto máximo vale 0%: qualquer desconto no pedido vai para aprovação do gerente.
+      </p>
+      {preco > 0 && desc >= 0 && desc <= 100 && <p className="text-xs text-muted-foreground">Preço mínimo dentro da vigência: {fmtMoney(Math.round(preco * (1 - desc / 100) * 100) / 100)}</p>}
       <label className="flex items-center gap-2">
         <input type="checkbox" className="h-5 w-5 accent-primary" checked={form.ativo} onChange={(e) => set({ ativo: e.target.checked })} />
         <span className="text-sm">À venda nesta tabela</span>

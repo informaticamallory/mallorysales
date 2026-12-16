@@ -10,6 +10,10 @@ export type ProdutoTabela = {
   desconto_max_pct: number;
   preco_minimo: number;
   ncm_codigo?: string | null;
+  // vigência do desconto máximo (migração 018): fora dela desconto_max_pct = 0 e desconto pede aprovação do gerente
+  desconto_vigente?: boolean;
+  desconto_inicio?: string | null;
+  desconto_fim?: string | null;
 };
 
 // Alíquota de CBS/IBS (%) com vigência; ncm_codigo null = vale para todos os produtos.
@@ -24,7 +28,7 @@ export type OpcoesPedido = {
   // Só vem online (/api/comercial/opcoes-pedido); sem ela a CBS/IBS aparece como "—".
   aliquotasCbsIbs?: AliquotaCbsIbs[];
   grupos: string[];
-  condicoesPagamento: { id: number; descricao: string }[];
+  condicoesPagamento: { id: number; descricao: string; prazo_medio_dias?: number | null }[];
   tiposPedido: { id: number; descricao: string }[];
   tiposFrete: string[];
   condicaoPadrao: string | null;
@@ -56,7 +60,7 @@ export type PacoteOffline = {
   grupos: { id: number; nome: string }[];
   vendedores: { id: number; nome: string; codigo: string | null; rotulo: string }[];
   tabelas: { id: number; nome: string; vigencia_inicio: string; vigencia_fim: string | null; produtos: ProdutoTabela[] }[];
-  condicoesPagamento: { id: number; descricao: string }[];
+  condicoesPagamento: { id: number; descricao: string; prazo_medio_dias?: number | null }[];
   tiposPedido: { id: number; descricao: string }[];
   tiposFrete: string[];
   resumo: { clientes: number; clientes_aptos: number; tabelas: number; produtos: number; condicoes: number };

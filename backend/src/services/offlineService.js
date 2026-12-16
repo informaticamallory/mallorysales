@@ -281,6 +281,7 @@ export async function sincronizarPedidoOffline(usuario, body = {}) {
     data_entrega: body.data_entrega,
     validade_orcamento: body.validade_orcamento,
     observacao: body.observacao,
+    observacao_interna: body.observacao_interna,
     solicitar_aprovacao: Boolean(body.solicitar_aprovacao),
     justificativa: body.justificativa,
     itens: (Array.isArray(body.itens) ? body.itens : []).map((i) => ({ produto_id: i?.produto_id, quantidade: i?.quantidade, preco_unitario: i?.preco_unitario })),

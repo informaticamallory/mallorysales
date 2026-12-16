@@ -24,6 +24,7 @@ export type PayloadOffline = {
   data_entrega: string;
   validade_orcamento: string;
   observacao: string;
+  observacao_interna?: string;
   tabela_preco_id: number | null;
   solicitar_aprovacao?: boolean;
   justificativa?: string;

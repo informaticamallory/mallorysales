@@ -60,6 +60,7 @@ export type Pedido = {
   pedido_orcamento: boolean | number | null;
   observacao?: string | null;
   observacoes?: string | null;
+  observacao_interna?: string | null;
   erro_mensagem?: string | null;
   erro_detalhe?: string | null;
   motivo_perda?: string | null;

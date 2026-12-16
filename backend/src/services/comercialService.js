@@ -10,7 +10,7 @@ export function rotuloVendedor(vendedor) {
 }
 
 export async function listasComerciais(conn = getPool()) {
-  const [condicoes] = await conn.query('SELECT id, descricao FROM condicoes_pagamento WHERE ativa = 1 ORDER BY ordem, descricao');
+  const [condicoes] = await conn.query('SELECT id, descricao, prazo_medio_dias FROM condicoes_pagamento WHERE ativa = 1 ORDER BY ordem, descricao');
   const [tiposPedido] = await conn.query('SELECT id, descricao FROM tipos_pedido WHERE ativo = 1 ORDER BY ordem, descricao');
   return { condicoesPagamento: condicoes, tiposPedido, tiposFrete: TIPOS_FRETE };
 }
@@ -36,23 +36,39 @@ export async function tabelaDoCliente(conn, cliente) {
   return { tabela, problema: null };
 }
 
-export async function produtosDaTabela(conn, tabelaId) {
+// Desconto máximo com vigência (migração 018): fora de desconto_inicio..desconto_fim o desconto máximo vale 0%.
+// Sem datas, vale sempre. desconto_vigente = há desconto (> 0%) valendo hoje para o produto.
+export function descontoNaData(row, hoje = hojeOperacao()) {
+  const inicio = row.desconto_inicio ? String(row.desconto_inicio).slice(0, 10) : null;
+  const fim = row.desconto_fim ? String(row.desconto_fim).slice(0, 10) : null;
+  const cadastrado = Number(row.desconto_max_pct ?? 0);
+  const dentro = (!inicio || inicio <= hoje) && (!fim || fim >= hoje);
+  return {
+    desconto_inicio: inicio, desconto_fim: fim, desconto_cadastrado_pct: cadastrado,
+    desconto_max_pct: dentro ? cadastrado : 0, desconto_vigente: dentro && cadastrado > 0,
+  };
+}
+
+export async function produtosDaTabela(conn, tabelaId, hoje = hojeOperacao()) {
   const [rows] = await conn.query(
     `SELECT p.id, p.codigo_sap, COALESCE(p.descricao, p.nome) AS descricao, p.unidade, p.ncm_codigo,
             COALESCE(NULLIF(TRIM(p.categoria), ''), ?) AS grupo,
-            tpi.preco_base, tpi.desconto_max_pct
+            tpi.preco_base, tpi.desconto_max_pct, tpi.desconto_inicio, tpi.desconto_fim
        FROM tabela_preco_itens tpi
        JOIN produtos p ON p.id = tpi.produto_id
       WHERE tpi.tabela_preco_id = ? AND tpi.ativo = 1 AND p.ativo = 1
       ORDER BY grupo, descricao`,
     [SEM_GRUPO, tabelaId],
   );
-  return rows.map((row) => ({
-    ...row,
-    preco_base: Number(row.preco_base),
-    desconto_max_pct: Number(row.desconto_max_pct),
-    preco_minimo: precoMinimo(row.preco_base, row.desconto_max_pct),
-  }));
+  return rows.map((row) => {
+    const desconto = descontoNaData(row, hoje);
+    return {
+      ...row,
+      ...desconto,
+      preco_base: Number(row.preco_base),
+      preco_minimo: precoMinimo(row.preco_base, desconto.desconto_max_pct),
+    };
+  });
 }
 
 // Alíquotas de CBS/IBS (em %) ainda em vigor ou futuras, gerais (ncm_codigo NULL) e dos NCMs dos produtos.

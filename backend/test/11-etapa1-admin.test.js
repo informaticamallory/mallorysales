@@ -238,6 +238,35 @@ describe('Alíquotas de CBS e IBS', () => {
     assert.deepEqual(vig.map((a) => [a.tributo, a.ncm_codigo, a.aliquota]), [['CBS', null, 0.9], ['CBS', '84713012', 0.5], ['IBS_UF', null, 0.1], ['IBS_MUN', null, 0.05]]);
   });
 
+  test('condições de pagamento: só o Admin cadastra; prazo médio calculado pela descrição e editável', async () => {
+    assert.equal((await req('GET', '/api/admin/condicoes-pagamento', 'rep_a')).status, 403);
+    const nova = await req('POST', '/api/admin/condicoes-pagamento', 'adm', { descricao: '28/56 dias', codigo_sap: 'Z2856' });
+    assert.equal(nova.status, 201, JSON.stringify(nova.data));
+    assert.deepEqual([nova.data.descricao, nova.data.prazo_medio_dias], ['28/56 DIAS', 42]);
+    const ed = await req('PATCH', `/api/admin/condicoes-pagamento/${nova.data.id}`, 'adm', { prazo_medio_dias: 55 });
+    assert.equal(ed.data.prazo_medio_dias, 55);
+    assert.equal((await req('POST', '/api/admin/condicoes-pagamento', 'adm', { descricao: '28/56 DIAS' })).status, 409);
+    const listas = (await req('GET', `/api/comercial/opcoes-pedido?cliente_id=${ids.cliA1}`, 'rep_a')).data;
+    assert.equal(listas.condicoesPagamento.find((c) => c.descricao === '28/56 DIAS').prazo_medio_dias, 55);
+    assert.equal((await req('GET', '/api/admin/config-repetir', 'adm')).data.config.repetir_validade_dias, 60);
+    assert.equal((await req('PUT', '/api/admin/config-repetir', 'adm', { repetir_validade_dias: 0 })).status, 400);
+    assert.equal((await req('PUT', '/api/admin/config-repetir', 'rep_a', { repetir_validade_dias: 90 })).status, 403);
+  });
+
+  test('desconto máximo com vigência: datas gravadas, fim antes do início recusado, fora da vigência vale 0%', async () => {
+    const url = `/api/admin/tabelas-preco/${ids.tabela}/itens`;
+    assert.equal((await req('PUT', url, 'adm', { produto_id: ids.p2, desconto_inicio: '2026-02-10', desconto_fim: '2026-02-01' })).status, 400);
+    const r = await req('PUT', url, 'adm', { produto_id: ids.p2, desconto_inicio: '2020-01-01', desconto_fim: '2020-01-31' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const item = (await req('GET', url, 'adm')).data.itens.find((i) => i.produto_id === ids.p2);
+    assert.deepEqual([item.desconto_inicio, item.desconto_fim, item.desconto_vigente], ['2020-01-01', '2020-01-31', false]);
+    const p2 = (await req('GET', `/api/comercial/opcoes-pedido?cliente_id=${ids.cliA1}`, 'rep_a')).data.produtos.find((p) => p.id === ids.p2);
+    assert.deepEqual([p2.desconto_max_pct, p2.preco_minimo], [0, p2.preco_base]);
+    await req('PUT', url, 'adm', { produto_id: ids.p2, desconto_inicio: null, desconto_fim: null });
+    const depois = (await req('GET', `/api/comercial/opcoes-pedido?cliente_id=${ids.cliA1}`, 'rep_a')).data.produtos.find((p) => p.id === ids.p2);
+    assert.ok(depois.desconto_max_pct > 0, 'sem datas, o desconto vale sempre');
+  });
+
   test('Entrada de Pedidos recebe as alíquotas gerais e só as de NCM dos produtos da tabela (estimativa na tela)', async () => {
     const r = await req('GET', `/api/comercial/opcoes-pedido?cliente_id=${ids.cliA1}`, 'rep_a');
     assert.equal(r.status, 200);

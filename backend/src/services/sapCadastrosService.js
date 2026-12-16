@@ -20,6 +20,7 @@ import { getPool } from '../db/pool.js';
 import { agoraOperacao, dataValida } from '../utils/datas.js';
 import { badRequest, conflict, notFound } from '../utils/http.js';
 import { exigirAdmin } from './acesso.js';
+import { prazoMedio } from './condicaoService.js';
 import { sapRoot } from './sapService.js';
 import { sapCadastrosAtivo } from '../config.js';
 
@@ -179,7 +180,7 @@ const GRAVAR = {
       }
       const [[mesmaDescricao]] = await conn.query('SELECT codigo_sap FROM condicoes_pagamento WHERE descricao = ?', [campos.descricao]);
       if (mesmaDescricao) throw new Error(`Descrição "${campos.descricao}" já usada pela condição de código ${mesmaDescricao.codigo_sap}.`);
-      await inserir(conn, 'condicoes_pagamento', { codigo_sap: codigo, ordem: 500, ...campos });
+      await inserir(conn, 'condicoes_pagamento', { codigo_sap: codigo, ordem: 500, prazo_medio_dias: prazoMedio(campos.descricao), ...campos });
       return { resultado: 'INSERIDO', avisos };
     }
     const mudou = await atualizarCampos(conn, 'condicoes_pagamento', atual.id, campos);
