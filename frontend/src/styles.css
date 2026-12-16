@@ -171,6 +171,13 @@
 .dark .bg-slate-50\/80, .dark .bg-slate-50\/60, .dark .bg-slate-50\/50, .dark .hover\:bg-slate-50\/70:hover,
 .dark .hover\:bg-slate-50\/60:hover { background-color: hsl(var(--muted)); }
 .dark .border-slate-200\/80 { border-color: hsl(var(--border)); }
+.dark .bg-white\/70, .dark .bg-white\/95 { background-color: hsl(var(--card) / 0.95); }
+.dark .bg-slate-50\/70, .dark .max-lg\:bg-slate-50\/70, .dark .focus\:bg-slate-50:focus { background-color: hsl(var(--muted)); }
+.dark .text-rose-500, .dark .text-rose-600, .dark .text-rose-900 { color: rgb(253 164 175); }
+.dark .text-emerald-600, .dark .text-emerald-900 { color: rgb(110 231 183); }
+.dark .text-orange-600, .dark .text-orange-700, .dark .text-orange-800 { color: rgb(253 186 116); }
+.dark .text-blue-900 { color: rgb(147 197 253); }
+.dark .text-sky-600 { color: rgb(125 211 252); }
 .dark .bg-amber-50\/40, .dark .bg-amber-50\/60, .dark .bg-amber-50\/70, .dark .bg-orange-50\/50, .dark .bg-orange-100,
 .dark .hover\:bg-amber-50:hover { background-color: rgb(245 158 11 / 0.12); }
 .dark .bg-rose-50\/70, .dark .hover\:bg-rose-50:hover, .dark .hover\:bg-rose-100:hover { background-color: rgb(244 63 94 / 0.16); }
