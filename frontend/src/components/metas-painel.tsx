@@ -48,8 +48,9 @@ export function MetasPainel({ filtros, opcoes }: { filtros: FiltrosPainel; opcoe
   const rotuloBarra = (v: unknown) => {
     const n = Number(v);
     if (v == null || !Number.isFinite(n)) return "";
-    if (grafico.length > 4) return dim === "valor" ? `R$ ${fmtCompacto(n)}` : fmtCompacto(n);
-    return fmtDim(dim, n);
+    // Espaço fixo: o recharts quebra o rótulo nos espaços quando a barra é estreita.
+    const texto = grafico.length > 4 ? (dim === "valor" ? `R$ ${fmtCompacto(n)}` : fmtCompacto(n)) : fmtDim(dim, n);
+    return texto.replace(/ /g, " ");
   };
   const margemMotivo = data?.margem.motivo ?? opcoes?.margem.motivo ?? "Sem custo de produto cadastrado e sem definição de margem aprovada pela empresa.";
 

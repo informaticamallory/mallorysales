@@ -6,7 +6,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
-  Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { AppLayout } from "@/components/app-layout";
 import { GruposArvore } from "@/components/grupos-arvore";
@@ -19,6 +19,16 @@ import {
   dataBr, fmtCompacto, fmtNum, indicadoresApi, useFiltrosNaUrl,
   type ChaveFiltro, type FiltrosPainel, type LinhaGrupo, type LinhaPolo,
 } from "@/lib/indicadores";
+
+// Valor escrito na barra (como no gráfico de metas). Zero não é escrito, para não poluir.
+const ROTULO_BARRA = { fontSize: 11, fill: "hsl(var(--foreground))" } as const;
+const semZero = (f: (n: number) => string) => (v: unknown) => {
+  const n = Number(v);
+  // Espaço fixo: o recharts quebra o rótulo nos espaços quando a barra é estreita ("R$" ficava em cima).
+  return v == null || !Number.isFinite(n) || n === 0 ? "" : f(n).replace(/ /g, " ");
+};
+// Barras em pé: com poucas barras o valor completo; com muitas, abreviado (ex.: R$ 3,1 mil / 3,1 mil).
+const rotuloEvolucao = (qtd: number) => semZero((n) => (qtd <= 6 ? fmtMoney(n) : qtd <= 14 ? `R$ ${fmtCompacto(n)}` : fmtCompacto(n)));
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({ meta: [{ title: "Dashboard — CRM Vendas" }] }),
@@ -129,13 +139,16 @@ function AbaResumo({ filtros }: { filtros: FiltrosPainel }) {
       <NoAparelhoResumo de={filtros.de} ate={filtros.ate} clienteId={filtros.cliente_id} compacto />
       <Grafico titulo="Evolução do valor em pedidos" subtitulo={`Por ${gran === "dia" ? "dia" : gran === "semana" ? "semana" : "mês"} — ${dataBr(filtros.de)} a ${dataBr(filtros.ate)}`}
         carregando={isLoading && !data} vazio={!c?.pedidos}>
-        <BarChart data={data?.evolucao.pontos ?? []} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+        <BarChart data={data?.evolucao.pontos ?? []} margin={{ top: 22, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
           <XAxis dataKey="rotulo" fontSize={11} stroke="hsl(var(--muted-foreground))" minTickGap={8} />
           <YAxis fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => fmtCompacto(Number(v))} width={48} />
           <Tooltip formatter={(v: number) => [fmtMoney(v), "Valor em pedidos"]}
             labelFormatter={(l, p) => `${l} — ${p?.[0]?.payload?.pedidos ?? 0} pedido(s)`} />
-          <Bar dataKey="valor" fill="hsl(var(--chart-1))" radius={[6, 6, 0, 0]} maxBarSize={36} />
+          <Bar dataKey="valor" fill="hsl(var(--chart-1))" radius={[6, 6, 0, 0]} maxBarSize={36}>
+            <LabelList dataKey="valor" position="top" {...ROTULO_BARRA} fontSize={(data?.evolucao.pontos.length ?? 0) > 14 ? 10 : 11}
+              formatter={rotuloEvolucao(data?.evolucao.pontos.length ?? 0)} />
+          </Bar>
         </BarChart>
       </Grafico>
       {data && <p className="text-xs text-muted-foreground">{data.regra}</p>}
@@ -169,13 +182,14 @@ function AbaPedidos({ filtros }: { filtros: FiltrosPainel }) {
       </Cards>
       <Grafico titulo="Documentos por situação" subtitulo="Verde = entra no realizado. Clique numa barra para abrir a Carteira de Pedidos com este filtro."
         carregando={isLoading && !data} vazio={grafico.length === 0} altura={grafico.length > 6 ? "h-80" : "h-64"}>
-        <BarChart data={grafico} layout="vertical" margin={{ top: 0, right: 24, left: 8, bottom: 0 }}>
+        <BarChart data={grafico} layout="vertical" margin={{ top: 0, right: 40, left: 8, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
           <XAxis type="number" allowDecimals={false} fontSize={11} stroke="hsl(var(--muted-foreground))" />
           <YAxis type="category" dataKey="rotulo" width={150} fontSize={11} stroke="hsl(var(--muted-foreground))" />
           <Tooltip formatter={(v: number, _n, p) => [`${v} documento(s) — ${fmtMoney(p?.payload?.valor ?? 0)}`, p?.payload?.conta_no_realizado ? "Entra no realizado" : "Não entra no realizado"]} />
           <Bar dataKey="documentos" radius={[0, 4, 4, 0]} maxBarSize={26} cursor="pointer" onClick={(d: { status?: string[] }) => d?.status && abrir(d.status)}>
             {grafico.map((s) => <Cell key={s.chave} fill={s.conta_no_realizado ? "#10b981" : "#94a3b8"} />)}
+            <LabelList dataKey="documentos" position="right" {...ROTULO_BARRA} formatter={semZero((n) => fmtNum(n))} />
           </Bar>
         </BarChart>
       </Grafico>
@@ -239,13 +253,15 @@ function AbaClientes({ filtros }: { filtros: FiltrosPainel }) {
       </div>
       <Grafico titulo={`Valor em pedidos por ${visao === "polo" ? "cliente" : "grupo"} (top 10)`} subtitulo={visao === "polo" ? "Clique num cliente para abrir a Visão 360°." : undefined}
         carregando={isLoading && !data} vazio={grafico.length === 0}>
-        <BarChart data={grafico} layout="vertical" margin={{ top: 0, right: 24, left: 8, bottom: 0 }}>
+        <BarChart data={grafico} layout="vertical" margin={{ top: 0, right: 96, left: 8, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
           <XAxis type="number" fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => fmtCompacto(Number(v))} />
           <YAxis type="category" dataKey="nome" width={150} fontSize={11} stroke="hsl(var(--muted-foreground))" />
           <Tooltip formatter={(v: number) => [fmtMoney(v), "Valor em pedidos"]} labelFormatter={(_l, p) => p?.[0]?.payload?.completo ?? ""} />
           <Bar dataKey="valor" fill="hsl(var(--chart-4))" radius={[0, 4, 4, 0]} maxBarSize={26} cursor={visao === "polo" ? "pointer" : undefined}
-            onClick={(d: { id?: number | null }) => d?.id && abrirPolo(d.id)} />
+            onClick={(d: { id?: number | null }) => d?.id && abrirPolo(d.id)}>
+            <LabelList dataKey="valor" position="right" {...ROTULO_BARRA} formatter={semZero(fmtMoney)} />
+          </Bar>
         </BarChart>
       </Grafico>
       <section className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
@@ -306,12 +322,14 @@ function AbaProdutos({ filtros }: { filtros: FiltrosPainel }) {
         ))}
       </div>
       <Grafico titulo={`Ranking por ${ordem} (top 10)`} carregando={isLoading && !data} vazio={grafico.length === 0} altura="h-80">
-        <BarChart data={grafico} layout="vertical" margin={{ top: 0, right: 24, left: 8, bottom: 0 }}>
+        <BarChart data={grafico} layout="vertical" margin={{ top: 0, right: ordem === "valor" ? 96 : 64, left: 8, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
           <XAxis type="number" fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => fmtCompacto(Number(v))} />
           <YAxis type="category" dataKey="nome" width={150} fontSize={11} stroke="hsl(var(--muted-foreground))" />
           <Tooltip formatter={(v: number) => [ordem === "valor" ? fmtMoney(v) : `${fmtNum(v)} un.`, ordem === "valor" ? "Valor" : "Quantidade"]} labelFormatter={(_l, p) => p?.[0]?.payload?.completo ?? ""} />
-          <Bar dataKey={ordem} fill="hsl(var(--chart-3))" radius={[0, 4, 4, 0]} maxBarSize={26} />
+          <Bar dataKey={ordem} fill="hsl(var(--chart-3))" radius={[0, 4, 4, 0]} maxBarSize={26}>
+            <LabelList dataKey={ordem} position="right" {...ROTULO_BARRA} formatter={semZero((n) => (ordem === "valor" ? fmtMoney(n) : `${fmtNum(n)} un.`))} />
+          </Bar>
         </BarChart>
       </Grafico>
       <section className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
