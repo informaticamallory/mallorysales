@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, useMemo, useRef } from "react";
+import { Fragment, useEffect, useState, useMemo, useRef } from "react";
 import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/client";
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
@@ -126,6 +126,7 @@ function PedidosPage() {
   const busca = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [viewId, setViewId] = useState<number | null>(null);
+  const [linhaAberta, setLinhaAberta] = useState<number | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [filtro, setFiltro] = useState("todos");
   const [busca2, setBusca2] = useState<FiltrosCarteira>({});
@@ -539,7 +540,7 @@ function PedidosPage() {
         </div>
 
         <div className="bg-card/95 border border-slate-200/80 rounded-lg overflow-x-auto shadow-sm">
-          <table className="w-full min-w-[980px] text-sm">
+          <table className="w-full text-sm lg:min-w-[980px]">
             <thead className="bg-slate-50/80 text-xs text-slate-500 uppercase">
               <tr>
                 <th className="text-left px-4 py-3">Nº</th>
@@ -548,7 +549,7 @@ function PedidosPage() {
                 <th className="text-left px-4 py-3">Data</th>
                 <th className="text-left px-4 py-3">Situação</th>
                 <th className="text-right px-4 py-3">Valor</th>
-                <th className="text-center px-4 py-3 w-64">Ações</th>
+                <th className="hidden text-center px-4 py-3 w-64 lg:table-cell">Ações</th>
               </tr>
             </thead>
             <tbody>
@@ -560,8 +561,21 @@ function PedidosPage() {
                 const st = getPedidoStatus(p.status);
                 const status = String(p.status).toUpperCase();
                 const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
+                const aberto = linhaAberta === p.id;
+                const acoes = (rotulo: boolean) => (
+                  <>
+                    <ActionButton rotulo={rotulo} title="Visualizar" icon="ri-eye-line" onClick={() => setViewId(p.id)} />
+                    <ActionButton rotulo={rotulo} title="Baixar PDF" icon="ri-file-pdf-2-line" onClick={() => pedidosApi.pdf(p.id).catch((e: Error) => toast.error(e.message))} />
+                    <ActionButton rotulo={rotulo} title={["RASCUNHO", "CANCELADO"].includes(status) ? "Rascunho e cancelado não são enviados por e-mail" : "Enviar por e-mail com PDF"} texto="E-mail" icon="ri-mail-send-line" disabled={["RASCUNHO", "CANCELADO"].includes(status)} onClick={() => setEmailId(p.id)} />
+                    <ActionButton rotulo={rotulo} title={EDITAVEIS.includes(status) && !incerto ? "Editar" : "Não pode ser editado"} texto="Editar" icon="ri-edit-line" disabled={!EDITAVEIS.includes(status) || incerto} onClick={() => openEdit(p.id)} />
+                    {ENVIAVEIS.includes(status) && !incerto && <ActionButton rotulo={rotulo} title="Abrir para enviar ao SAP" texto="Enviar ao SAP" icon="ri-send-plane-line" onClick={() => setViewId(p.id)} />}
+                  </>
+                );
                 return (
-                  <tr key={p.id} className="border-t border-slate-100 hover:bg-slate-50/70 transition-colors">
+                  <Fragment key={p.id}>
+                  {/* Abaixo de 1024 px a coluna Ações some: tocar na linha abre as ações logo abaixo dela. */}
+                  <tr onClick={() => { if (!telaLarga()) setLinhaAberta(aberto ? null : p.id); }}
+                    className={`border-t border-slate-100 transition-colors hover:bg-slate-50/70 max-lg:cursor-pointer ${aberto ? "max-lg:bg-slate-50/70" : ""}`}>
                     <td className="px-4 py-3 font-medium">
                       {pedidoNumero(p)}
                       {p.pedido_orcamento ? <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">Orçamento</span> : null}
@@ -581,16 +595,18 @@ function PedidosPage() {
                       {status === "ERRO_SAP" && p.erro_mensagem && <span className="mt-1 block max-w-xs truncate text-xs text-rose-700" title={p.erro_mensagem}>{p.erro_mensagem}</span>}
                     </td>
                     <td className="px-4 py-3 text-right font-semibold">{fmtMoney(p.total)}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex justify-end gap-1">
-                        <ActionButton title="Visualizar" icon="ri-eye-line" onClick={() => setViewId(p.id)} />
-                        <ActionButton title="Baixar PDF" icon="ri-file-pdf-2-line" onClick={() => pedidosApi.pdf(p.id).catch((e: Error) => toast.error(e.message))} />
-                        <ActionButton title={["RASCUNHO", "CANCELADO"].includes(status) ? "Rascunho e cancelado não são enviados por e-mail" : "Enviar por e-mail com PDF"} icon="ri-mail-send-line" disabled={["RASCUNHO", "CANCELADO"].includes(status)} onClick={() => setEmailId(p.id)} />
-                        <ActionButton title={EDITAVEIS.includes(status) && !incerto ? "Editar" : "Não pode ser editado"} icon="ri-edit-line" disabled={!EDITAVEIS.includes(status) || incerto} onClick={() => openEdit(p.id)} />
-                        {ENVIAVEIS.includes(status) && !incerto && <ActionButton title="Abrir para enviar ao SAP" icon="ri-send-plane-line" onClick={() => setViewId(p.id)} />}
-                      </div>
+                    <td className="hidden px-4 py-3 lg:table-cell">
+                      <div className="flex justify-end gap-1">{acoes(false)}</div>
                     </td>
                   </tr>
+                  {aberto && (
+                    <tr className="bg-slate-50/70 lg:hidden">
+                      <td colSpan={6} className="px-4 pb-3 pt-1">
+                        <div className="flex flex-wrap gap-2">{acoes(true)}</div>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -635,19 +651,24 @@ function PedidosPage() {
   );
 }
 
-function ActionButton({ title, icon, onClick, disabled = false, danger = false }: { title: string; icon: string; onClick: () => void; disabled?: boolean; danger?: boolean }) {
+const telaLarga = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
+
+// rotulo: botão com texto (ações abertas pelo toque na linha, telas menores); sem rotulo: só o ícone (coluna Ações).
+function ActionButton({ title, icon, onClick, disabled = false, danger = false, rotulo = false, texto }: {
+  title: string; icon: string; onClick: () => void; disabled?: boolean; danger?: boolean; rotulo?: boolean; texto?: string;
+}) {
   return (
     <button
       type="button"
       title={title}
       aria-label={title}
       disabled={disabled}
-      onClick={onClick}
-      className={`h-9 w-9 rounded-md border border-slate-200 bg-white/80 shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      className={`${rotulo ? "flex h-10 items-center gap-1.5 px-3 text-sm" : "h-9 w-9"} rounded-md border border-slate-200 bg-white/80 shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
         danger ? "text-rose-500 hover:bg-rose-50 hover:text-rose-700" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
       }`}
     >
-      <i className={icon} />
+      <i className={icon} />{rotulo && <span>{texto ?? title}</span>}
     </button>
   );
 }

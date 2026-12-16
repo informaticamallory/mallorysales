@@ -166,5 +166,23 @@
 .dark .text-emerald-700, .dark .text-emerald-800, .dark .text-green-700 { color: rgb(110 231 183); }
 .dark .text-amber-700, .dark .text-amber-800, .dark .text-amber-900 { color: rgb(252 211 77); }
 .dark .text-rose-700, .dark .text-rose-800, .dark .text-red-700 { color: rgb(253 164 175); }
+/* Variações com transparência (bg-slate-50/80 etc.) e tons que faltavam: sem isso ficavam faixas claras no modo escuro
+   (cabeçalho e total das tabelas, bloco "No aparelho"). */
+.dark .bg-slate-50\/80, .dark .bg-slate-50\/60, .dark .bg-slate-50\/50, .dark .hover\:bg-slate-50\/70:hover,
+.dark .hover\:bg-slate-50\/60:hover { background-color: hsl(var(--muted)); }
+.dark .border-slate-200\/80 { border-color: hsl(var(--border)); }
+.dark .bg-amber-50\/40, .dark .bg-amber-50\/60, .dark .bg-amber-50\/70, .dark .bg-orange-50\/50, .dark .bg-orange-100,
+.dark .hover\:bg-amber-50:hover { background-color: rgb(245 158 11 / 0.12); }
+.dark .bg-rose-50\/70, .dark .hover\:bg-rose-50:hover, .dark .hover\:bg-rose-100:hover { background-color: rgb(244 63 94 / 0.16); }
+.dark .bg-violet-50, .dark .bg-violet-100, .dark .hover\:bg-violet-100:hover { background-color: rgb(139 92 246 / 0.2); }
+.dark .bg-sky-50, .dark .bg-sky-100, .dark .hover\:bg-sky-100:hover { background-color: rgb(14 165 233 / 0.16); }
+.dark .hover\:bg-emerald-100:hover { background-color: rgb(16 185 129 / 0.16); }
+.dark .border-amber-200, .dark .border-orange-200 { border-color: rgb(245 158 11 / 0.35); }
+.dark .border-rose-100, .dark .border-rose-200 { border-color: rgb(244 63 94 / 0.35); }
+.dark .border-emerald-200 { border-color: rgb(16 185 129 / 0.35); }
+.dark .border-violet-200 { border-color: rgb(139 92 246 / 0.4); }
+.dark .border-sky-50, .dark .border-sky-200, .dark .border-blue-200 { border-color: rgb(14 165 233 / 0.35); }
+.dark .text-violet-700, .dark .text-violet-800 { color: rgb(196 181 253); }
+.dark .text-sky-700, .dark .text-sky-800, .dark .text-sky-900 { color: rgb(125 211 252); }
 .dark .recharts-default-tooltip { background-color: hsl(var(--popover)) !important; border-color: hsl(var(--border)) !important; color: hsl(var(--foreground)); }
 .recharts-default-tooltip { border-radius: 10px; }
