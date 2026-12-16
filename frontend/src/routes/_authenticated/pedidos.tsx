@@ -127,6 +127,20 @@ function PedidosPage() {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [viewId, setViewId] = useState<number | null>(null);
   const [linhaAberta, setLinhaAberta] = useState<number | null>(null);
+  // Botões de ação de um pedido: só ícones na coluna Ações (telas largas); com texto ao abrir pelo toque.
+  function acoesDoPedido(p: { id: number; status: unknown; envio_status?: string | null }, rotulo: boolean) {
+    const status = String(p.status).toUpperCase();
+    const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
+    return (
+      <>
+        <ActionButton rotulo={rotulo} title="Visualizar" icon="ri-eye-line" onClick={() => setViewId(p.id)} />
+        <ActionButton rotulo={rotulo} title="Baixar PDF" icon="ri-file-pdf-2-line" onClick={() => pedidosApi.pdf(p.id).catch((e: Error) => toast.error(e.message))} />
+        <ActionButton rotulo={rotulo} title={["RASCUNHO", "CANCELADO"].includes(status) ? "Rascunho e cancelado não são enviados por e-mail" : "Enviar por e-mail com PDF"} texto="E-mail" icon="ri-mail-send-line" disabled={["RASCUNHO", "CANCELADO"].includes(status)} onClick={() => setEmailId(p.id)} />
+        <ActionButton rotulo={rotulo} title={EDITAVEIS.includes(status) && !incerto ? "Editar" : "Não pode ser editado"} texto="Editar" icon="ri-edit-line" disabled={!EDITAVEIS.includes(status) || incerto} onClick={() => openEdit(p.id)} />
+        {ENVIAVEIS.includes(status) && !incerto && <ActionButton rotulo={rotulo} title="Abrir para enviar ao SAP" texto="Enviar ao SAP" icon="ri-send-plane-line" onClick={() => setViewId(p.id)} />}
+      </>
+    );
+  }
   const [isAdmin, setIsAdmin] = useState(false);
   const [filtro, setFiltro] = useState("todos");
   const [busca2, setBusca2] = useState<FiltrosCarteira>({});
@@ -539,7 +553,47 @@ function PedidosPage() {
           ))}
         </div>
 
-        <div className="bg-card/95 border border-slate-200/80 rounded-lg overflow-x-auto shadow-sm">
+        {/* Celular (abaixo de 768 px): um cartão por pedido; tocar abre as ações, que quebram linha (sem rolar para o lado). */}
+        <div className="space-y-2 md:hidden">
+          {semConexaoLista && !lista0 && <p className="rounded-lg border border-slate-200/80 bg-card/95 py-10 text-center text-sm text-muted-foreground"><i className="ri-wifi-off-line mr-1" />Sem conexão — exibindo só os pedidos do aparelho.</p>}
+          {!semConexaoLista && isLoading && <p className="py-10 text-center text-sm text-muted-foreground">Carregando...</p>}
+          {!semConexaoLista && erroLista && <p className="py-10 text-center text-sm text-rose-600">{(erroLista as Error).message}</p>}
+          {!isLoading && !erroLista && lista.length === 0 && <p className="rounded-lg border border-slate-200/80 bg-card/95 py-10 text-center text-sm text-muted-foreground">Nenhum registro neste filtro.</p>}
+          {lista.map((p) => {
+            const st = getPedidoStatus(p.status);
+            const status = String(p.status).toUpperCase();
+            const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
+            const aberto = linhaAberta === p.id;
+            const local = [p.cliente_fantasia && p.cliente_fantasia !== p.cliente_nome ? p.cliente_fantasia : null, [p.cliente_cidade, p.cliente_uf].filter(Boolean).join("/") || null, p.grupo_nome ? `Grupo ${p.grupo_nome}` : null].filter(Boolean).join(" · ");
+            return (
+              <div key={p.id} className={`rounded-lg border shadow-sm transition-colors ${aberto ? "border-primary/50 bg-slate-50/70" : "border-slate-200/80 bg-card/95"}`}>
+                <button type="button" aria-expanded={aberto} onClick={() => setLinhaAberta(aberto ? null : p.id)} className="block w-full px-4 py-3 text-left text-sm">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="font-semibold">{pedidoNumero(p)}</span>
+                      {p.pedido_orcamento ? <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">Orçamento</span> : null}
+                      {p.numero_sap && <span className="ml-2 text-xs text-muted-foreground">SAP {p.numero_sap}</span>}
+                    </div>
+                    <span className="shrink-0 font-semibold">{fmtMoney(p.total)}</span>
+                  </div>
+                  <div className="mt-1 break-words">{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</div>
+                  {local && <div className="text-xs text-muted-foreground">{local}</div>}
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    <span className={`rounded-full px-2.5 py-1 font-medium ${st.color}`}>{st.label}</span>
+                    {incerto && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">envio incerto</span>}
+                    <span>{fmtDate(String(p.created_at ?? "").slice(0, 10))}</span>
+                    <span>· {p.vendedor_nome ?? p.vendedor ?? "—"}</span>
+                    <i className={`ml-auto text-base ${aberto ? "ri-arrow-up-s-line" : "ri-more-2-fill"}`} aria-hidden />
+                  </div>
+                  {status === "ERRO_SAP" && p.erro_mensagem && <div className="mt-1 text-xs text-rose-700">{p.erro_mensagem}</div>}
+                </button>
+                {aberto && <div className="grid grid-cols-2 gap-2 border-t border-slate-100 px-4 py-3">{acoesDoPedido(p, true)}</div>}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="hidden bg-card/95 border border-slate-200/80 rounded-lg overflow-x-auto shadow-sm md:block">
           <table className="w-full text-sm lg:min-w-[980px]">
             <thead className="bg-slate-50/80 text-xs text-slate-500 uppercase">
               <tr>
@@ -562,15 +616,7 @@ function PedidosPage() {
                 const status = String(p.status).toUpperCase();
                 const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
                 const aberto = linhaAberta === p.id;
-                const acoes = (rotulo: boolean) => (
-                  <>
-                    <ActionButton rotulo={rotulo} title="Visualizar" icon="ri-eye-line" onClick={() => setViewId(p.id)} />
-                    <ActionButton rotulo={rotulo} title="Baixar PDF" icon="ri-file-pdf-2-line" onClick={() => pedidosApi.pdf(p.id).catch((e: Error) => toast.error(e.message))} />
-                    <ActionButton rotulo={rotulo} title={["RASCUNHO", "CANCELADO"].includes(status) ? "Rascunho e cancelado não são enviados por e-mail" : "Enviar por e-mail com PDF"} texto="E-mail" icon="ri-mail-send-line" disabled={["RASCUNHO", "CANCELADO"].includes(status)} onClick={() => setEmailId(p.id)} />
-                    <ActionButton rotulo={rotulo} title={EDITAVEIS.includes(status) && !incerto ? "Editar" : "Não pode ser editado"} texto="Editar" icon="ri-edit-line" disabled={!EDITAVEIS.includes(status) || incerto} onClick={() => openEdit(p.id)} />
-                    {ENVIAVEIS.includes(status) && !incerto && <ActionButton rotulo={rotulo} title="Abrir para enviar ao SAP" texto="Enviar ao SAP" icon="ri-send-plane-line" onClick={() => setViewId(p.id)} />}
-                  </>
-                );
+                const acoes = (rotulo: boolean) => acoesDoPedido(p, rotulo);
                 return (
                   <Fragment key={p.id}>
                   {/* Abaixo de 1024 px a coluna Ações some: tocar na linha abre as ações logo abaixo dela. */}
@@ -664,7 +710,7 @@ function ActionButton({ title, icon, onClick, disabled = false, danger = false, 
       aria-label={title}
       disabled={disabled}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
-      className={`${rotulo ? "flex h-10 items-center gap-1.5 px-3 text-sm" : "h-9 w-9"} rounded-md border border-slate-200 bg-white/80 shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`${rotulo ? "flex h-10 items-center justify-center gap-1.5 px-3 text-sm" : "h-9 w-9"} rounded-md border border-slate-200 bg-white/80 shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
         danger ? "text-rose-500 hover:bg-rose-50 hover:text-rose-700" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
       }`}
     >
