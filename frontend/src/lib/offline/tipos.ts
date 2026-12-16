@@ -9,7 +9,11 @@ export type ProdutoTabela = {
   preco_base: number;
   desconto_max_pct: number;
   preco_minimo: number;
+  ncm_codigo?: string | null;
 };
+
+// Alíquota de CBS/IBS (%) com vigência; ncm_codigo null = vale para todos os produtos.
+export type AliquotaCbsIbs = { tributo: string; ncm_codigo: string | null; aliquota: number; vigencia_inicio: string; vigencia_fim: string | null };
 
 // Mesmo formato de /api/comercial/opcoes-pedido (o editor usa os dois).
 export type OpcoesPedido = {
@@ -17,6 +21,8 @@ export type OpcoesPedido = {
   vendedor: { id: number; nome: string; codigo: string | null; rotulo: string } | null;
   tabela: { id: number; nome: string; vigencia_inicio: string; vigencia_fim: string | null } | null;
   produtos: ProdutoTabela[];
+  // Só vem online (/api/comercial/opcoes-pedido); sem ela a CBS/IBS aparece como "—".
+  aliquotasCbsIbs?: AliquotaCbsIbs[];
   grupos: string[];
   condicoesPagamento: { id: number; descricao: string }[];
   tiposPedido: { id: number; descricao: string }[];

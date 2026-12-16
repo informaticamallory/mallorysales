@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState, useMemo, useRef } from "react";
 import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/client";
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
+import { aliquotaCbsIbs, BotaoColunas, BotaoInfoImpostos, COLUNAS_ANTES, useColunasItens } from "@/components/pedido-itens-colunas";
 import { fmtMoney, fmtDate, getPedidoStatus, hojeLocal } from "@/lib/format";
 import {
   dataHoraBr, ENVIO_LABEL, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
@@ -1194,6 +1195,10 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
     || (grupoCliente === "sem" ? !c.grupo_id : String(c.grupo_id) === grupoCliente)), [todosClientes, grupoCliente, pedido.cliente_id]);
   const [grupo, setGrupo] = useState("");
   const [codigoBusca, setCodigoBusca] = useState("");
+  const colunasItens = useColunasItens();
+  const colunasAntes = colunasItens.colunas.filter((c) => COLUNAS_ANTES.has(c.chave));
+  const colunasDepois = colunasItens.colunas.filter((c) => !COLUNAS_ANTES.has(c.chave));
+  const totalColunas = 4 + colunasItens.colunas.length;
   const [clienteOpen, setClienteOpen] = useState(false);
   const [clienteBusca, setClienteBusca] = useState(() => {
     const cliente = clientes.find((c) => Number(c.id) === Number(pedido.cliente_id));
@@ -1538,20 +1543,45 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
               </div>
             </div>
 
+            <div className="flex justify-end gap-2">
+              <BotaoColunas visiveis={colunasItens.visiveis} alternar={colunasItens.alternar} restaurar={colunasItens.restaurar} />
+              <BotaoInfoImpostos />
+            </div>
             <div className="border border-slate-200/80 rounded-lg overflow-x-auto">
               <table className="w-full min-w-[860px] text-sm">
                 <thead className="bg-slate-50/80 text-slate-500">
-                  <tr><th className="text-left px-4 py-3">Produto</th><th className="text-right px-4 py-3 w-28">Qtd</th><th className="text-right px-4 py-3 w-32">Preço tabela</th><th className="text-right px-4 py-3 w-32">Desc. máx.</th><th className="text-right px-4 py-3 w-36">Preço unit.</th><th className="text-right px-4 py-3 w-36">Total</th></tr>
+                  <tr>
+                    <th className="text-left px-4 py-3 min-w-[220px]">Produto</th>
+                    <th className="text-right px-4 py-3 w-28">Qtd</th>
+                    {colunasAntes.map((c) => <th key={c.chave} className="whitespace-nowrap text-right px-4 py-3">{c.rotulo}</th>)}
+                    <th className="text-right px-4 py-3 w-36">Preço unit.</th>
+                    <th className="text-right px-4 py-3 w-36">Total</th>
+                    {colunasDepois.map((c) => <th key={c.chave} className="whitespace-nowrap text-right px-4 py-3">{c.rotulo}</th>)}
+                  </tr>
                 </thead>
                 <tbody>
-                  {!opcoes && <tr><td colSpan={6} className="px-4 py-6 text-muted-foreground">{pedido.cliente_id ? "Carregando produtos da tabela do cliente..." : "Selecione o cliente para listar os produtos da tabela de preço dele."}</td></tr>}
-                  {opcoes && produtosVisiveis.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-muted-foreground">Nenhum produto encontrado para esse filtro.</td></tr>}
+                  {!opcoes && <tr><td colSpan={totalColunas} className="px-4 py-6 text-muted-foreground">{pedido.cliente_id ? "Carregando produtos da tabela do cliente..." : "Selecione o cliente para listar os produtos da tabela de preço dele."}</td></tr>}
+                  {opcoes && produtosVisiveis.length === 0 && <tr><td colSpan={totalColunas} className="px-4 py-6 text-muted-foreground">Nenhum produto encontrado para esse filtro.</td></tr>}
                   {produtosVisiveis.map((produto) => {
                     const item = itens[produto.id];
                     const linha = linhas.find((l) => l.produto_id === produto.id);
                     const quantidade = item?.quantidade ?? "0";
                     const preco = item?.preco_unitario ?? String(produto.preco_base);
                     const subtotal = parseNumero(quantidade) > 0 ? parseNumero(quantidade) * parseNumero(preco) : 0;
+                    // Estimativa: só a CBS/IBS é calculada; ICMS, IPI e total com impostos ainda sem regra ("—").
+                    const aliqCbs = aliquotaCbsIbs(opcoes?.aliquotasCbsIbs, produto.ncm_codigo, pedido.data_faturamento || hojeLocal());
+                    const celula = (chave: string) => {
+                      switch (chave) {
+                        case "ncm": return produto.ncm_codigo ?? "—";
+                        case "preco_tabela": return fmtMoney(produto.preco_base);
+                        case "desc_max": return `${produto.desconto_max_pct}%`;
+                        case "bc_cbs": return aliqCbs == null ? "—" : fmtMoney(subtotal);
+                        case "aliq_cbs": return aliqCbs == null ? "—" : `${aliqCbs.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}%`;
+                        case "valor_cbs": return aliqCbs == null ? "—" : fmtMoney(Math.round(subtotal * aliqCbs) / 100);
+                        default: return "—";
+                      }
+                    };
+                    const td = (chave: string) => <td key={chave} className={`whitespace-nowrap px-4 py-3 text-right ${chave === "desc_max" || chave === "ncm" ? "text-muted-foreground" : ""}`}>{celula(chave)}</td>;
                     return (
                       <tr key={produto.id} className={`border-t border-slate-100 transition-colors ${linha?.erro ? "bg-rose-50/70" : linha?.alerta ? "bg-amber-50/70" : "hover:bg-slate-50/60"}`}>
                         <td className="px-4 py-3">
@@ -1561,10 +1591,10 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                           {linha?.alerta && <div className="text-xs font-medium text-amber-800">{linha.alerta}</div>}
                         </td>
                         <td className="px-4 py-3 text-right"><input type="number" min={0} step="1" aria-label={`Quantidade de ${produto.descricao}`} value={quantidade} onChange={(e) => atualizarItem(produto, { quantidade: e.target.value })} className="w-24 px-3 py-2 rounded-md border border-slate-200 bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/60" /></td>
-                        <td className="px-4 py-3 text-right">{fmtMoney(produto.preco_base)}</td>
-                        <td className="px-4 py-3 text-right text-muted-foreground">{produto.desconto_max_pct}%</td>
+                        {colunasAntes.map((c) => td(c.chave))}
                         <td className="px-4 py-3 text-right"><input type="number" min={0} step="0.01" aria-label={`Preço unitário de ${produto.descricao}`} value={preco} onChange={(e) => atualizarItem(produto, { preco_unitario: e.target.value })} className={`w-28 px-3 py-2 rounded-md border bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 ${linha?.erro ? "border-rose-400" : linha?.alerta ? "border-amber-400" : "border-slate-200 focus:border-primary/60"}`} /></td>
                         <td className="px-4 py-3 text-right font-semibold">{fmtMoney(subtotal)}</td>
+                        {colunasDepois.map((c) => td(c.chave))}
                       </tr>
                     );
                   })}

@@ -237,6 +237,14 @@ describe('Alíquotas de CBS e IBS', () => {
     const vig = (await req('GET', '/api/admin/cbs-ibs?situacao=VIGENTE', 'adm')).data.aliquotas;
     assert.deepEqual(vig.map((a) => [a.tributo, a.ncm_codigo, a.aliquota]), [['CBS', null, 0.9], ['CBS', '84713012', 0.5], ['IBS_UF', null, 0.1], ['IBS_MUN', null, 0.05]]);
   });
+
+  test('Entrada de Pedidos recebe as alíquotas gerais e só as de NCM dos produtos da tabela (estimativa na tela)', async () => {
+    const r = await req('GET', `/api/comercial/opcoes-pedido?cliente_id=${ids.cliA1}`, 'rep_a');
+    assert.equal(r.status, 200);
+    assert.ok(r.data.produtos.every((p) => 'ncm_codigo' in p));
+    const chaves = r.data.aliquotasCbsIbs.map((a) => [a.tributo, a.ncm_codigo, a.aliquota]).sort();
+    assert.deepEqual(chaves, [['CBS', null, 0.9], ['IBS_MUN', null, 0.05], ['IBS_UF', null, 0.1]], 'a CBS do NCM 84713012 não vem: nenhum produto da tabela tem esse NCM');
+  });
 });
 
 describe('Integração SAP adiada', () => {

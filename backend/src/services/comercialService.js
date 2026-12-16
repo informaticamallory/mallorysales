@@ -1,5 +1,6 @@
 import { getPool } from '../db/pool.js';
 import { clienteDaCarteira } from './acesso.js';
+import { hojeOperacao } from '../utils/datas.js';
 
 export const TIPOS_FRETE = ['CIF', 'FOB'];
 export const SEM_GRUPO = 'SEM GRUPO';
@@ -37,7 +38,7 @@ export async function tabelaDoCliente(conn, cliente) {
 
 export async function produtosDaTabela(conn, tabelaId) {
   const [rows] = await conn.query(
-    `SELECT p.id, p.codigo_sap, COALESCE(p.descricao, p.nome) AS descricao, p.unidade,
+    `SELECT p.id, p.codigo_sap, COALESCE(p.descricao, p.nome) AS descricao, p.unidade, p.ncm_codigo,
             COALESCE(NULLIF(TRIM(p.categoria), ''), ?) AS grupo,
             tpi.preco_base, tpi.desconto_max_pct
        FROM tabela_preco_itens tpi
@@ -52,6 +53,22 @@ export async function produtosDaTabela(conn, tabelaId) {
     desconto_max_pct: Number(row.desconto_max_pct),
     preco_minimo: precoMinimo(row.preco_base, row.desconto_max_pct),
   }));
+}
+
+// Alíquotas de CBS/IBS (em %) ainda em vigor ou futuras, gerais (ncm_codigo NULL) e dos NCMs dos produtos.
+// A tela escolhe a vigente na data de faturamento: a do NCM do produto vale antes da geral.
+// Só serve para a estimativa na tela; o cálculo oficial é o do SAP.
+export async function aliquotasCbsIbs(conn, produtos, hoje) {
+  const ncms = [...new Set(produtos.map((p) => p.ncm_codigo).filter(Boolean))];
+  const [rows] = await conn.query(
+    `SELECT tributo, ncm_codigo, aliquota, vigencia_inicio, vigencia_fim
+       FROM aliquotas_cbs_ibs
+      WHERE (vigencia_fim IS NULL OR vigencia_fim >= ?)
+        AND (ncm_codigo IS NULL${ncms.length ? ' OR ncm_codigo IN (?)' : ''})
+      ORDER BY tributo, vigencia_inicio`,
+    ncms.length ? [hoje, ncms] : [hoje],
+  );
+  return rows.map((r) => ({ ...r, aliquota: Number(r.aliquota) }));
 }
 
 export function precoMinimo(precoBase, descontoMaxPct) {
@@ -86,6 +103,7 @@ export async function opcoesDoPedido(usuario, clienteId) {
     vendedor: vendedor ? { id: vendedor.id, nome: vendedor.nome, codigo: vendedor.codigo_representante_sap, rotulo: rotuloVendedor(vendedor) } : null,
     tabela: tabela ? { id: tabela.id, nome: tabela.nome, vigencia_inicio: tabela.vigencia_inicio, vigencia_fim: tabela.vigencia_fim } : null,
     produtos,
+    aliquotasCbsIbs: produtos.length ? await aliquotasCbsIbs(conn, produtos, hojeOperacao()) : [],
     grupos: [...new Set(produtos.map((p) => p.grupo))],
     ...listas,
     condicaoPadrao: condicaoCliente?.descricao ?? listas.condicoesPagamento[0]?.descricao ?? null,
