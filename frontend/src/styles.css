@@ -39,7 +39,8 @@
     --chart-3: 149 62% 42%;
     --chart-4: 197 92% 41%;
     --chart-5: 289 41% 55%;
-    --sidebar: 211 34% 8%;           /* #0e141c */
+    --chart-meta: 215 20% 74%;       /* barra "Meta" (neutra) */
+    --sidebar: 211 34% 8%;          /* #0e141c */
     --sidebar-foreground: 211 20% 91%;
     --sidebar-muted: 211 7% 58%;
     --sidebar-primary: 25 100% 48%;
@@ -81,6 +82,7 @@
     --chart-3: 152 55% 49%;
     --chart-4: 200 76% 55%;
     --chart-5: 289 53% 64%;
+    --chart-meta: 213 15% 38%;
     --sidebar: 215 56% 3%;
     --sidebar-foreground: 211 18% 90%;
     --sidebar-muted: 211 6% 55%;
@@ -193,3 +195,5 @@
 .dark .text-sky-700, .dark .text-sky-800, .dark .text-sky-900 { color: rgb(125 211 252); }
 .dark .recharts-default-tooltip { background-color: hsl(var(--popover)) !important; border-color: hsl(var(--border)) !important; color: hsl(var(--foreground)); }
 .recharts-default-tooltip { border-radius: 10px; }
+/* Faixa que destaca a barra sob o mouse: suave nos dois temas (o padrão #ccc fica estourado no escuro). */
+.recharts-rectangle.recharts-tooltip-cursor { fill: hsl(var(--muted-foreground)); fill-opacity: 0.12; }

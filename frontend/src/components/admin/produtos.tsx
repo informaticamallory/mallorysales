@@ -143,6 +143,9 @@ const ABAS_PRODUTO: { chave: "geral" | Exclude<GrupoMedida, "geral">; label: str
   { chave: "geral", label: "Geral" }, { chave: "individual", label: "Caixa individual" }, { chave: "master", label: "Caixa master" },
 ];
 
+// Códigos de barras (13/14 dígitos) ocupam duas colunas para o número aparecer inteiro.
+const CAMPOS_CODIGO = new Set<string>(["codigo_barras", "gtin_master"]);
+
 // Campos de uma aba, em linhas: [campo, unidade ao lado]. Medidas sempre com a unidade junto (ex.: 0,68 KG).
 function CamposMedida({ grupo, form, set }: { grupo: GrupoMedida; form: Form; set: (p: Partial<Form>) => void }) {
   const campos = CAMPOS_MEDIDAS.filter((x) => x.grupo === grupo);
@@ -150,7 +153,7 @@ function CamposMedida({ grupo, form, set }: { grupo: GrupoMedida; form: Form; se
   return (
     <div className="grid gap-3 sm:grid-cols-4">
       {campos.map((x) => (
-        <label key={x.c} className={`block ${x.tipo === "texto" && (x.max ?? 0) > 20 ? "sm:col-span-2" : ""}`}>
+        <label key={x.c} className={`block ${(x.tipo === "texto" && (x.max ?? 0) > 20) || CAMPOS_CODIGO.has(x.c) ? "sm:col-span-2" : ""}`}>
           <span className={rotulo}>{x.rotulo}</span>
           <input className={campo} value={form.m[x.c] ?? ""} inputMode={x.tipo === "numero" || x.tipo === "inteiro" ? "decimal" : undefined}
             maxLength={x.tipo === "unidade" ? 10 : "max" in x ? x.max : 20}

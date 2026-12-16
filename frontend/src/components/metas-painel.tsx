@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Botao, Modal } from "@/components/crm-modais";
 import { fmtMoney } from "@/lib/format";
 import {
@@ -44,6 +44,13 @@ export function MetasPainel({ filtros, opcoes }: { filtros: FiltrosPainel; opcoe
     meta: m.meta[dim] ?? 0,
     realizado: m.realizado[dim],
   }));
+  // Valor em cima da barra: completo com poucas metas; abreviado (ex.: 1,7 mil) quando as barras ficam estreitas.
+  const rotuloBarra = (v: unknown) => {
+    const n = Number(v);
+    if (v == null || !Number.isFinite(n)) return "";
+    if (grafico.length > 4) return dim === "valor" ? `R$ ${fmtCompacto(n)}` : fmtCompacto(n);
+    return fmtDim(dim, n);
+  };
   const margemMotivo = data?.margem.motivo ?? opcoes?.margem.motivo ?? "Sem custo de produto cadastrado e sem definição de margem aprovada pela empresa.";
 
   return (
@@ -96,14 +103,19 @@ export function MetasPainel({ filtros, opcoes }: { filtros: FiltrosPainel; opcoe
         ) : (
           <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={grafico} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
+              <BarChart data={grafico} margin={{ top: 22, right: 8, left: 0, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                 <XAxis dataKey="nome" fontSize={10} stroke="hsl(var(--muted-foreground))" interval={0} angle={grafico.length > 4 ? -20 : 0} textAnchor={grafico.length > 4 ? "end" : "middle"} height={grafico.length > 4 ? 60 : 30} />
                 <YAxis fontSize={11} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => fmtCompacto(Number(v))} width={48} />
-                <Tooltip formatter={(v: number, nome: string): [string, string] => [fmtDim(dim, v), nome === "meta" ? "Meta" : "Realizado"]} labelFormatter={(_l, p) => p?.[0]?.payload?.alvo ?? ""} />
-                <Legend formatter={(v) => (v === "meta" ? "Meta" : "Realizado")} />
-                <Bar dataKey="meta" fill="hsl(var(--input))" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="realizado" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} />
+                <Tooltip formatter={(v: number, nome: string): [string, string] => [fmtDim(dim, v), nome === "meta" ? "Meta" : "Realizado"]} labelFormatter={(_l, p) => p?.[0]?.payload?.alvo ?? ""}
+                  itemStyle={{ color: "hsl(var(--foreground))" }} />
+                <Legend formatter={(v) => <span className="text-foreground">{v === "meta" ? "Meta" : "Realizado"}</span>} />
+                <Bar dataKey="meta" fill="hsl(var(--chart-meta))" radius={[4, 4, 0, 0]} maxBarSize={90}>
+                  <LabelList dataKey="meta" position="top" fontSize={11} fill="hsl(var(--muted-foreground))" formatter={rotuloBarra} />
+                </Bar>
+                <Bar dataKey="realizado" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} maxBarSize={90}>
+                  <LabelList dataKey="realizado" position="top" fontSize={11} fontWeight={600} fill="hsl(var(--foreground))" formatter={rotuloBarra} />
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
