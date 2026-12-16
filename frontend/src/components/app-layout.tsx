@@ -11,15 +11,15 @@ import { useTema } from "@/lib/tema";
 export const PERFIL_ROTULO: Record<string, string> = { VENDEDOR: "Representante", GERENTE: "Comercial", ADMIN: "Admin" };
 
 const NAV = [
-  { to: "/dashboard", label: "Dashboard e relatórios", icon: "ri-dashboard-line", adminOnly: false },
-  { to: "/carteira", label: "Minha carteira", icon: "ri-team-line", adminOnly: false },
-  { to: "/clientes", label: "Clientes", icon: "ri-user-3-line", adminOnly: false },
+  { to: "/dashboard", label: "Dashboard e relatórios", curto: "Dashboard", icon: "ri-dashboard-line", adminOnly: false },
+  { to: "/carteira", label: "Minha carteira", curto: "Carteira", icon: "ri-team-line", adminOnly: false },
+  { to: "/clientes", label: "Clientes", curto: "Clientes", icon: "ri-user-3-line", adminOnly: false },
   // { to: "/contatos", label: "Contatos", icon: "ri-contacts-line" },
   // { to: "/pipeline", label: "Pipeline", icon: "ri-funnel-line" },
   // { to: "/produtos", label: "Produtos", icon: "ri-box-3-line", adminOnly: false },
-  { to: "/pedidos", label: "Pedidos", icon: "ri-shopping-bag-line", adminOnly: false },
-  { to: "/aprovacoes", label: "Aprovações", icon: "ri-shield-check-line", adminOnly: false, perfis: ["GERENTE", "ADMIN"] },
-  { to: "/admin", label: "Administração", icon: "ri-shield-user-line", adminOnly: true },
+  { to: "/pedidos", label: "Pedidos", curto: "Pedidos", icon: "ri-shopping-bag-line", adminOnly: false },
+  { to: "/aprovacoes", label: "Aprovações", curto: "Aprovações", icon: "ri-shield-check-line", adminOnly: false, perfis: ["GERENTE", "ADMIN"] },
+  { to: "/admin", label: "Administração", curto: "Admin", icon: "ri-shield-user-line", adminOnly: true },
 ] as const;
 
 export function AppLayout({ children, title }: { children: React.ReactNode; title: string }) {
@@ -28,6 +28,7 @@ export function AppLayout({ children, title }: { children: React.ReactNode; titl
   const [user, setUser] = useState<{ email: string; name: string; perfil?: string } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [menuUsuario, setMenuUsuario] = useState(false);
   // Etapa 3: com as regras em aviso a aprovação fica fora de uso; "Aprovações" só aparece se voltar a ser usada.
   const [aprovacoesEmUso, setAprovacoesEmUso] = useState(false);
   const online = useOnline();
@@ -73,6 +74,14 @@ export function AppLayout({ children, title }: { children: React.ReactNode; titl
     .join("")
     .toUpperCase() ?? "U";
 
+  const perfilAtual = String(user?.perfil ?? "").toUpperCase();
+  const navVisivel = NAV.filter((item) => {
+    if (item.adminOnly) return perfilAtual === "ADMIN";
+    if (item.to === "/aprovacoes" && !aprovacoesEmUso) return false;
+    return !("perfis" in item) || (item.perfis as readonly string[]).includes(perfilAtual);
+  });
+  const ativo = (to: string) => location.pathname === to || location.pathname.startsWith(to + "/") || (to === "/carteira" && location.pathname.startsWith("/cliente/"));
+
   return (
     <div className="flex h-screen bg-background text-foreground overflow-hidden">
       {sidebarOpen && (
@@ -108,13 +117,8 @@ export function AppLayout({ children, title }: { children: React.ReactNode; titl
         </div>
 
         <nav className={`${sidebarCollapsed ? "lg:px-3" : "lg:px-3"} flex-1 space-y-0.5 overflow-y-auto p-3 pt-4`}>
-          {NAV.filter((item) => {
-            const perfil = String(user?.perfil ?? "").toUpperCase();
-            if (item.adminOnly) return perfil === "ADMIN";
-            if (item.to === "/aprovacoes" && !aprovacoesEmUso) return false;
-            return !("perfis" in item) || (item.perfis as readonly string[]).includes(perfil);
-          }).map((item) => {
-            const active = location.pathname === item.to || location.pathname.startsWith(item.to + "/") || (item.to === "/carteira" && location.pathname.startsWith("/cliente/"));
+          {navVisivel.map((item) => {
+            const active = ativo(item.to);
             return (
               <div key={item.to}>
                 {item.adminOnly && (
@@ -179,7 +183,7 @@ export function AppLayout({ children, title }: { children: React.ReactNode; titl
               aria-label="Abrir menu"
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-card hover:bg-muted lg:hidden"
+              className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-card hover:bg-muted md:flex lg:hidden"
             >
               <i className="ri-menu-line text-foreground" />
             </button>
@@ -196,8 +200,35 @@ export function AppLayout({ children, title }: { children: React.ReactNode; titl
             >
               <i className={tema === "escuro" ? "ri-sun-line" : "ri-moon-line"} />
             </button>
-            <div title={`${user?.name ?? ""}${user?.email ? ` · ${user.email}` : ""}`} className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">
-              {initials}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuUsuario((v) => !v)}
+                aria-label="Conta"
+                aria-expanded={menuUsuario}
+                title={`${user?.name ?? ""}${user?.email ? ` · ${user.email}` : ""}`}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {initials}
+              </button>
+              {menuUsuario && (
+                <>
+                  <button type="button" aria-label="Fechar" onClick={() => setMenuUsuario(false)} className="fixed inset-0 z-40 cursor-default" />
+                  <div className="absolute right-0 top-11 z-50 w-56 rounded-xl border border-border bg-card p-2 shadow-lg">
+                    <div className="px-2 py-1.5">
+                      <p className="truncate text-sm font-medium">{user?.name ?? "—"}</p>
+                      <p className="truncate text-xs text-muted-foreground">{user?.perfil ? PERFIL_ROTULO[user.perfil] ?? user.perfil : ""}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setMenuUsuario(false); handleLogout(); }}
+                      className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-border px-2 py-2 text-left text-sm text-rose-600 hover:bg-muted"
+                    >
+                      <i className="ri-logout-box-r-line" />Sair
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </header>
@@ -207,8 +238,32 @@ export function AppLayout({ children, title }: { children: React.ReactNode; titl
             Sem conexão. Você pode lançar pedidos e orçamentos em <Link to="/pedidos" className="font-semibold underline">Pedidos</Link>; eles ficam no aparelho e são sincronizados quando a conexão voltar. Outras consultas aguardam a conexão.
           </div>
         )}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">{children}</div>
+        <div className="flex-1 overflow-y-auto p-4 pb-28 sm:p-6 sm:pb-28 md:pb-6 lg:p-8">{children}</div>
       </main>
+
+      {/* Celular: navegação em barra inferior (no tablet e no computador fica o menu lateral). */}
+      <nav
+        aria-label="Navegação principal"
+        className="fixed inset-x-3 z-30 flex rounded-2xl border border-border bg-card/95 p-1.5 shadow-lg backdrop-blur md:hidden"
+        style={{ bottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
+      >
+        {navVisivel.map((item) => {
+          const active = ativo(item.to);
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              aria-current={active ? "page" : undefined}
+              className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] transition-colors ${
+                active ? "bg-primary-50 font-medium text-primary" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <i className={`${item.icon} text-xl leading-none`} />
+              <span className="w-full truncate text-center">{item.curto}</span>
+            </Link>
+          );
+        })}
+      </nav>
     </div>
   );
 }
