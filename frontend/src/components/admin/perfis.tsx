@@ -50,11 +50,12 @@ export function AbaPerfis() {
           descricao="O que cada perfil pode fazer. Cada usuário recebe um perfil em Representantes → Editar. Mudanças valem na próxima ação do usuário."
           acao={<BotaoNovo onClick={() => { salvarPerfil.reset(); setPerfilForm({ base: "GERENTE", ativo: true, permissoes: [] }); }}>Novo perfil</BotaoNovo>}
         />
-        <Tabela colunas={permissoes.length + 3} vazia={isLoading ? "Carregando..." : (data?.perfis.length ?? 0) === 0 ? "Nenhum perfil." : null}>
+        <Tabela colunas={permissoes.length + 4} vazia={isLoading ? "Carregando..." : (data?.perfis.length ?? 0) === 0 ? "Nenhum perfil." : null}>
           <thead className="bg-muted">
             <tr>
               <th className={th}>Perfil</th>
               {permissoes.map((p) => <th key={p.chave} className={`${th} text-center`} title={p.descricao}>{p.rotulo}</th>)}
+              <th className={`${th} text-center`} title="Fixo: só perfis do tipo Admin entram na Administração (cadastros, preços, perfis, notificações). Não é uma permissão marcável.">Acessa a Administração</th>
               <th className={th}>Situação</th>
               <th className={`${th} text-right`}>Ações</th>
             </tr>
@@ -80,6 +81,11 @@ export function AbaPerfis() {
                       </td>
                     );
                   })}
+                  <td className={`${td} text-center`} title={p.base === "ADMIN" ? "Tipo Admin: entra na Administração" : "Só o tipo Admin entra na Administração"}>
+                    {p.base === "ADMIN"
+                      ? <i className="ri-shield-check-fill text-lg text-primary" aria-label="Sim" />
+                      : <i className="ri-close-line text-lg text-muted-foreground" aria-label="Não" />}
+                  </td>
                   <td className={td}><Selo ativo={p.ativo} /></td>
                   <td className={td}>
                     <div className="flex justify-end gap-1.5">
@@ -94,7 +100,8 @@ export function AbaPerfis() {
         </Tabela>
         <p className="text-xs text-muted-foreground">
           "Ver todas as áreas" mostra as carteiras de todas as áreas (também para um perfil do tipo Representante), sem acesso à Administração.
-          O perfil Admin tem todas as permissões e não pode ser alterado.
+          O perfil Admin tem todas as permissões e não pode ser alterado. "Acessa a Administração" não é marcável: vem do tipo do perfil
+          (só o tipo Admin). Para dar esse acesso a alguém, mude o perfil do usuário para Admin em Representantes → Editar.
         </p>
       </section>
 
