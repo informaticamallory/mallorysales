@@ -105,9 +105,9 @@ export function AbaPrecos() {
               <input className={campo} maxLength={40} value={formTabela.codigo} onChange={(e) => setFormTabela({ ...formTabela, codigo: e.target.value })} /></label>
             <span className="hidden sm:block" />
             <label className="block"><span className={rotulo}>Início da vigência</span>
-              <input type="date" className={campo} value={formTabela.vigencia_inicio} onChange={(e) => setFormTabela({ ...formTabela, vigencia_inicio: e.target.value })} /></label>
+              <input type="date" max="9999-12-31" className={campo} value={formTabela.vigencia_inicio} onChange={(e) => setFormTabela({ ...formTabela, vigencia_inicio: e.target.value })} /></label>
             <label className="block"><span className={rotulo}>Fim da vigência</span>
-              <input type="date" className={campo} value={formTabela.vigencia_fim} onChange={(e) => setFormTabela({ ...formTabela, vigencia_fim: e.target.value })} /></label>
+              <input type="date" max="9999-12-31" className={campo} value={formTabela.vigencia_fim} onChange={(e) => setFormTabela({ ...formTabela, vigencia_fim: e.target.value })} /></label>
             <label className="flex items-center gap-2 sm:col-span-2">
               <input type="checkbox" className="h-5 w-5 accent-primary" checked={formTabela.ativa} onChange={(e) => { salvarTabela.reset(); setFormTabela({ ...formTabela, ativa: e.target.checked }); }} />
               <span className="text-sm">Tabela ativa</span>
@@ -243,9 +243,9 @@ function ItemModal({ form, setForm, existentes, salvando, erro, onSalvar }: {
       </div>
       <div className="grid grid-cols-2 gap-3">
         <label className="block"><span className={rotulo}>Desconto vale de</span>
-          <input type="date" className={campo} value={form.desconto_inicio} onChange={(e) => set({ desconto_inicio: e.target.value })} /></label>
+          <input type="date" max="9999-12-31" className={campo} value={form.desconto_inicio} onChange={(e) => set({ desconto_inicio: e.target.value })} /></label>
         <label className="block"><span className={rotulo}>até</span>
-          <input type="date" className={campo} value={form.desconto_fim} onChange={(e) => set({ desconto_fim: e.target.value })} /></label>
+          <input type="date" max="9999-12-31" className={campo} value={form.desconto_fim} onChange={(e) => set({ desconto_fim: e.target.value })} /></label>
       </div>
       <p className="text-xs text-muted-foreground">
         Sem datas, o desconto vale sempre. Fora das datas, o desconto máximo vale 0%: qualquer desconto no pedido vai para aprovação do gerente.

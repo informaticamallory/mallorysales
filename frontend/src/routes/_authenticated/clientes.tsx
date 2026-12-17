@@ -99,6 +99,16 @@ const initialForm: ClienteForm = {
 };
 
 const estados = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
+// Capital de cada UF (para marcar "Capital ou interior" pelo CEP).
+const CAPITAIS: Record<string, string> = {
+  AC: "Rio Branco", AL: "Maceió", AP: "Macapá", AM: "Manaus", BA: "Salvador", CE: "Fortaleza", DF: "Brasília", ES: "Vitória", GO: "Goiânia",
+  MA: "São Luís", MT: "Cuiabá", MS: "Campo Grande", MG: "Belo Horizonte", PA: "Belém", PB: "João Pessoa", PR: "Curitiba", PE: "Recife",
+  PI: "Teresina", RJ: "Rio de Janeiro", RN: "Natal", RS: "Porto Alegre", RO: "Porto Velho", RR: "Boa Vista", SC: "Florianópolis",
+  SP: "São Paulo", SE: "Aracaju", TO: "Palmas",
+};
+const semAcento = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+// Campos do endereço de faturamento; os da entrega têm o mesmo nome com "entrega_" na frente.
+const CAMPOS_ENDERECO = ["cep", "rua", "numero", "complemento", "bairro", "cidade", "uf", "capital_interior"] as const;
 const tributacoes = ["ARBITRADO", "MEI", "NORMAL", "LUCRO PRESUMIDO", "LUCRO REAL", "REGIME ESPECIAL", "SIMPLES NACIONAL"];
 const atividades = ["ATACADO", "VAREJO", "DISTRIBUIDOR"];
 const formasPagamento = ["BOLETO", "PIX", "TRANSFERÊNCIA", "CARTÃO", "DINHEIRO"];
@@ -562,6 +572,48 @@ function ClienteModal({
 
   const set = (k: keyof Cliente, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
+  // Entrega "mesmo endereço de faturamento": os campos da entrega copiam o faturamento (travados) e acompanham as mudanças.
+  const mesmoEndereco = (form.mesmo_endereco_entrega ?? "sim") === "sim";
+  useEffect(() => {
+    if (!mesmoEndereco) return;
+    const copia = Object.fromEntries(CAMPOS_ENDERECO.map((c) => [`entrega_${c}`, String(form[c] ?? "")]));
+    if (Object.entries(copia).some(([k, v]) => String(form[k as keyof Cliente] ?? "") !== v)) setForm((f) => ({ ...f, ...copia }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mesmoEndereco, ...CAMPOS_ENDERECO.map((c) => form[c])]);
+  function mudarMesmoEndereco(v: string) {
+    if (v === "nao") setForm((f) => ({ ...f, mesmo_endereco_entrega: "nao", ...Object.fromEntries(CAMPOS_ENDERECO.map((c) => [`entrega_${c}`, ""])) }));
+    else set("mesmo_endereco_entrega", "sim");
+  }
+
+  // CEP com 8 dígitos: busca no ViaCEP (só o CEP é enviado) e preenche o que estiver vazio; depois vai para o Número.
+  const ultimoCep = useRef<Record<string, string>>({});
+  async function mudarCep(prefixo: "" | "entrega_", valor: string) {
+    set(`${prefixo}cep` as keyof Cliente, valor);
+    const cep = valor.replace(/\D/g, "");
+    if (cep.length !== 8 || ultimoCep.current[prefixo] === cep) return;
+    ultimoCep.current[prefixo] = cep;
+    try {
+      const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+      const d = r.ok ? await r.json() as { erro?: unknown; logradouro?: string; bairro?: string; localidade?: string; uf?: string } : { erro: true };
+      if (d.erro || !d.uf) throw new Error();
+      const achado: Record<string, string> = {
+        rua: d.logradouro ?? "", bairro: d.bairro ?? "", cidade: d.localidade ?? "", uf: d.uf,
+        capital_interior: semAcento(d.localidade ?? "") === semAcento(CAPITAIS[d.uf] ?? "") ? "CAPITAL" : "INTERIOR",
+      };
+      setForm((f) => {
+        const novo = { ...f };
+        for (const [campo, v] of Object.entries(achado)) {
+          const k = `${prefixo}${campo}` as keyof Cliente;
+          if (v && String(f[k] ?? "").trim() === "") (novo as Record<string, unknown>)[k] = v;
+        }
+        return novo;
+      });
+      requestAnimationFrame(() => corpoRef.current?.querySelector<HTMLInputElement>(`[data-nome="${prefixo}numero"]`)?.focus());
+    } catch {
+      toast.error("CEP não encontrado: preencha o endereço.");
+    }
+  }
+
   // Campos obrigatórios de cada seção (os mesmos marcados com *), para o progresso e o avanço automático.
   const obrigatorios: Record<SecaoId, [string, unknown][]> = {
     faturamento: [["Razão social", form.razao_social ?? form.nome], ["Nome fantasia", form.nome_fantasia], ["CNPJ", form.cnpj ?? form.documento],
@@ -585,7 +637,8 @@ function ClienteModal({
   // Campo de texto: avança ao sair da seção (Tab ou clique fora), para não pular no meio da digitação nem antes dos
   // campos opcionais. Lista/opção no último campo da seção: avança na hora.
   const completasAntes = useRef<Record<string, boolean> | null>(null);
-  const mudanca = useRef<{ secao: SecaoId | null; escolhaFinal: boolean }>({ secao: null, escolhaFinal: false });
+  // telefoneFinal: o telefone (último campo da seção) acabou de chegar a 11 dígitos.
+  const mudanca = useRef<{ secao: SecaoId | null; escolhaFinal: boolean; telefoneFinal?: boolean }>({ secao: null, escolhaFinal: false });
   const aguardandoSaida = useRef<SecaoId | null>(null);
   const abertaAutomatica = useRef<{ id: string; em: number } | null>(null);
 
@@ -618,7 +671,9 @@ function ClienteModal({
     if (!antes) return; // na abertura (edição de cliente já completo) não pula nada
     const id = mudanca.current.secao;
     if (!id) return;
-    if (!antes[id] && agora[id]) {
+    // A seção já fica "completa" no 1º dígito do telefone; com 11 dígitos avança mesmo assim.
+    if (agora[id] && mudanca.current.telefoneFinal) avancar(id);
+    else if (!antes[id] && agora[id]) {
       if (mudanca.current.escolhaFinal) avancar(id);
       else aguardandoSaida.current = id;
     } else if (!agora[id] && aguardandoSaida.current === id) aguardandoSaida.current = null;
@@ -629,11 +684,12 @@ function ClienteModal({
     "data-secao": id,
     onChangeCapture: (e: React.FormEvent<HTMLDivElement>) => {
       const alvo = e.target as HTMLInputElement | HTMLSelectElement;
-      const escolha = alvo.tagName === "SELECT" || (alvo as HTMLInputElement).type === "radio" || (alvo as HTMLInputElement).type === "date";
+      const telefoneCompleto = alvo.hasAttribute("data-telefone") && alvo.value.replace(/\D/g, "").length === 11;
+      const escolha = telefoneCompleto || alvo.tagName === "SELECT" || (alvo as HTMLInputElement).type === "radio" || (alvo as HTMLInputElement).type === "date";
       const campos = Array.from(e.currentTarget.querySelectorAll("input, select, textarea"));
       const doCampo = alvo.closest("[data-campo]");
       const depois = campos.slice(campos.indexOf(alvo) + 1).filter((c) => c.closest("[data-campo]") !== doCampo);
-      mudanca.current = { secao: id, escolhaFinal: escolha && depois.length === 0 };
+      mudanca.current = { secao: id, escolhaFinal: escolha && depois.length === 0, telefoneFinal: telefoneCompleto && depois.length === 0 };
     },
     onBlur: (e: React.FocusEvent<HTMLDivElement>) => {
       const caixa = e.currentTarget;
@@ -679,9 +735,9 @@ function ClienteModal({
             <RadioField label="Contribuinte do ICMS?" required value={form.contribuinte_icms ?? "sim"} onChange={(v) => set("contribuinte_icms", v)} />
             <SelectField label="Tipo de Tributação" required value={form.tipo_tributacao ?? ""} onChange={(v) => set("tipo_tributacao", v)} options={tributacoes} />
             <TextField label="Data da Fundação" type="date" value={form.data_fundacao ?? ""} onChange={(v) => set("data_fundacao", v)} />
-            <TextField label="CEP" required value={form.cep ?? ""} onChange={(v) => set("cep", v)} />
+            <TextField label="CEP" required inputMode="numeric" value={form.cep ?? ""} onChange={(v) => mudarCep("", v)} />
             <TextField label="Rua" required value={form.rua ?? ""} onChange={(v) => set("rua", v)} wide />
-            <TextField label="Número" required value={form.numero ?? ""} onChange={(v) => set("numero", v)} />
+            <TextField label="Número" required nome="numero" value={form.numero ?? ""} onChange={(v) => set("numero", v)} />
             <TextField label="Complemento" value={form.complemento ?? ""} onChange={(v) => set("complemento", v)} />
             <TextField label="Bairro" required value={form.bairro ?? ""} onChange={(v) => set("bairro", v)} />
             <SelectField label="Estado" required value={form.uf ?? ""} onChange={(v) => set("uf", v)} options={estados} />
@@ -692,7 +748,7 @@ function ClienteModal({
             <SelectField label="Atividade do Cliente" value={form.atividade_cliente ?? ""} onChange={(v) => set("atividade_cliente", v)} options={atividades} />
             <TextField label="CNAE Primário" value={form.cnae_primario ?? ""} onChange={(v) => set("cnae_primario", v)} />
             <TextField label="CNAE Secundário" value={form.cnae_secundario ?? ""} onChange={(v) => set("cnae_secundario", v)} />
-            <TextField label="Telefone" required value={form.telefone ?? ""} onChange={(v) => set("telefone", v)} />
+            <TextField label="Telefone" required telefone value={form.telefone ?? ""} onChange={(v) => set("telefone", v)} />
       </>
     ),
 
@@ -700,7 +756,7 @@ function ClienteModal({
       <>
             <TextField label="Contato" required value={form.contato_nome ?? ""} onChange={(v) => set("contato_nome", v)} wide />
             <TextField label="Email para XML" required value={form.email_xml ?? form.email ?? ""} onChange={(v) => set("email_xml", v)} wide />
-            <TextField label="Telefone" required value={form.telefone ?? ""} onChange={(v) => set("telefone", v)} />
+            <TextField label="Telefone" required telefone value={form.telefone ?? ""} onChange={(v) => set("telefone", v)} />
       </>
     ),
 
@@ -713,7 +769,7 @@ function ClienteModal({
             <SelectField label="Forma de Pagamento" required value={form.forma_pagamento ?? ""} onChange={(v) => set("forma_pagamento", v)} options={formasPagamento} />
             <TextField label="Sugestão de Limite de Crédito" value={String(form.limite_credito ?? "")} onChange={(v) => set("limite_credito", v)} />
             <SelectField label="Linha de Crédito" value={form.linha_credito ?? ""} onChange={(v) => set("linha_credito", v)} options={linhasCredito} />
-            <TextField label="Telefone" required value={form.telefone_financeiro ?? ""} onChange={(v) => set("telefone_financeiro", v)} />
+            <TextField label="Telefone" required telefone value={form.telefone_financeiro ?? ""} onChange={(v) => set("telefone_financeiro", v)} />
       </>
     ),
 
@@ -721,7 +777,7 @@ function ClienteModal({
       <>
             <TextField label="Responsável" required value={form.responsavel_agendamento ?? ""} onChange={(v) => set("responsavel_agendamento", v)} />
             <TextField label="Email" required value={form.email_agendamento ?? ""} onChange={(v) => set("email_agendamento", v)} wide />
-            <TextField label="Telefone" required value={form.telefone_agendamento ?? ""} onChange={(v) => set("telefone_agendamento", v)} />
+            <TextField label="Telefone" required telefone value={form.telefone_agendamento ?? ""} onChange={(v) => set("telefone_agendamento", v)} />
             <SelectField label="Tipo de Agendamento" value={form.tipo_agendamento ?? ""} onChange={(v) => set("tipo_agendamento", v)} options={tiposAgendamento} />
             <RadioField label="Paletizado?" value={form.paletizado ?? "nao"} onChange={(v) => set("paletizado", v)} />
       </>
@@ -729,15 +785,15 @@ function ClienteModal({
 
     entrega: (
       <>
-            <RadioField label="Mesmo endereço de faturamento?" required value={form.mesmo_endereco_entrega ?? "sim"} onChange={(v) => set("mesmo_endereco_entrega", v)} />
-            <TextField label="CEP" required value={form.entrega_cep ?? ""} onChange={(v) => set("entrega_cep", v)} />
-            <TextField label="Rua" required value={form.entrega_rua ?? ""} onChange={(v) => set("entrega_rua", v)} wide />
-            <TextField label="Número" required value={form.entrega_numero ?? ""} onChange={(v) => set("entrega_numero", v)} />
-            <TextField label="Complemento" value={form.entrega_complemento ?? ""} onChange={(v) => set("entrega_complemento", v)} />
-            <TextField label="Bairro" required value={form.entrega_bairro ?? ""} onChange={(v) => set("entrega_bairro", v)} />
-            <TextField label="Cidade" required value={form.entrega_cidade ?? ""} onChange={(v) => set("entrega_cidade", v)} />
-            <SelectField label="Estado" required value={form.entrega_uf ?? ""} onChange={(v) => set("entrega_uf", v)} options={estados} />
-            <SelectField label="Capital ou Interior?" required value={form.entrega_capital_interior ?? ""} onChange={(v) => set("entrega_capital_interior", v)} options={["CAPITAL", "INTERIOR"]} />
+            <RadioField label="Mesmo endereço de faturamento?" required value={form.mesmo_endereco_entrega ?? "sim"} onChange={mudarMesmoEndereco} />
+            <TextField label="CEP" required inputMode="numeric" disabled={mesmoEndereco} value={form.entrega_cep ?? ""} onChange={(v) => mudarCep("entrega_", v)} />
+            <TextField label="Rua" required disabled={mesmoEndereco} value={form.entrega_rua ?? ""} onChange={(v) => set("entrega_rua", v)} wide />
+            <TextField label="Número" required nome="entrega_numero" disabled={mesmoEndereco} value={form.entrega_numero ?? ""} onChange={(v) => set("entrega_numero", v)} />
+            <TextField label="Complemento" disabled={mesmoEndereco} value={form.entrega_complemento ?? ""} onChange={(v) => set("entrega_complemento", v)} />
+            <TextField label="Bairro" required disabled={mesmoEndereco} value={form.entrega_bairro ?? ""} onChange={(v) => set("entrega_bairro", v)} />
+            <TextField label="Cidade" required disabled={mesmoEndereco} value={form.entrega_cidade ?? ""} onChange={(v) => set("entrega_cidade", v)} />
+            <SelectField label="Estado" required disabled={mesmoEndereco} value={form.entrega_uf ?? ""} onChange={(v) => set("entrega_uf", v)} options={estados} />
+            <SelectField label="Capital ou Interior?" required disabled={mesmoEndereco} value={form.entrega_capital_interior ?? ""} onChange={(v) => set("entrega_capital_interior", v)} options={["CAPITAL", "INTERIOR"]} />
       </>
     ),
 
@@ -950,20 +1006,27 @@ function FormSection({ title, open, onToggle, children, status, rodape, eventos 
   );
 }
 
-function TextField({ label, required, value, onChange, type = "text", wide = false }: { label: string; required?: boolean; value: string; onChange: (v: string) => void; type?: string; wide?: boolean }) {
+// nome: identifica o campo (ex.: foco em "numero" depois do CEP). telefone: com 11 dígitos conta como
+// preenchido na hora (avança a seção se for o último campo). Data: ano com no máximo 4 dígitos.
+function TextField({ label, required, value, onChange, type = "text", wide = false, nome, disabled, telefone, inputMode }: {
+  label: string; required?: boolean; value: string; onChange: (v: string) => void; type?: string; wide?: boolean;
+  nome?: string; disabled?: boolean; telefone?: boolean; inputMode?: "numeric" | "tel";
+}) {
   return (
     <label data-campo className={wide ? "block md:col-span-2" : "block"}>
       <span className="text-xs font-medium uppercase text-muted-foreground">{label}{required && <b className="text-destructive"> *</b>}</span>
-      <input required={required} type={type} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} mt-1`} />
+      <input required={required} type={type} value={value} onChange={(e) => onChange(e.target.value)} data-nome={nome} data-telefone={telefone ? "" : undefined}
+        disabled={disabled} inputMode={telefone ? "tel" : inputMode} max={type === "date" ? "9999-12-31" : undefined}
+        className={`${inputCls} mt-1 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:disabled:bg-slate-800/60`} />
     </label>
   );
 }
 
-function SelectField({ label, required, value, onChange, options }: { label: string; required?: boolean; value: string; onChange: (v: string) => void; options: string[] }) {
+function SelectField({ label, required, value, onChange, options, disabled }: { label: string; required?: boolean; value: string; onChange: (v: string) => void; options: string[]; disabled?: boolean }) {
   return (
     <label data-campo className="block">
       <span className="text-xs font-medium uppercase text-muted-foreground">{label}{required && <b className="text-destructive"> *</b>}</span>
-      <select required={required} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} mt-1`}>
+      <select required={required} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={`${inputCls} mt-1 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:disabled:bg-slate-800/60`}>
         <option value="">- Selecione -</option>
         {options.map((option) => <option key={option} value={option}>{option}</option>)}
       </select>

@@ -17,7 +17,7 @@ export function FiltroPeriodo({ de, ate, onChange }: { de: string; ate: string; 
         <input type="date" value={de} max={ate} onChange={(e) => e.target.value && onChange({ de: e.target.value, ate })} className={`${campoData} mt-0.5 block`} />
       </label>
       <label className="text-xs text-muted-foreground">Até
-        <input type="date" value={ate} min={de} onChange={(e) => e.target.value && onChange({ de, ate: e.target.value })} className={`${campoData} mt-0.5 block`} />
+        <input type="date" max="9999-12-31" value={ate} min={de} onChange={(e) => e.target.value && onChange({ de, ate: e.target.value })} className={`${campoData} mt-0.5 block`} />
       </label>
       <div className="flex flex-wrap gap-1">
         {PRESETS.map((p) => {

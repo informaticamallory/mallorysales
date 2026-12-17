@@ -89,7 +89,7 @@ rota('POST', '/api/users/importar', async ({ usuario, body, url }) => {
 }, { comBody: true });
 
 // ── Etapa 1: cadastros exclusivos do Admin (exigirAdmin em cada serviço) ──
-const ENTIDADES_TRILHA = 'perfil_acesso|area|usuario|produto|tabela_preco|preco|ncm|ipi|cbs_ibs|grupo_cliente|polo_grupo|cliente_cadastro|notificacao_destinatarios';
+const ENTIDADES_TRILHA = 'perfil_acesso|area|usuario|produto|tabela_preco|preco|ncm|ipi|cbs_ibs|icms|grupo_cliente|polo_grupo|cliente_cadastro|notificacao_destinatarios';
 rota('GET', `/api/admin/historico/(?<entidade>${ENTIDADES_TRILHA})/(?<id>[0-9]{1,20}|ADM_VENDAS|FINANCEIRO)`, async ({ usuario, params }) =>
   [200, await admin.historicoCadastro(usuario, params.entidade, params.id)]);
 // Importação da planilha de cadastro de produtos: ?modo=previa (não grava) | aplicar.
@@ -126,6 +126,10 @@ rota('GET', '/api/admin/cbs-ibs', async ({ usuario, url }) => [200, await admin.
 rota('POST', '/api/admin/cbs-ibs', async ({ usuario, body }) => [201, await admin.criarCbsIbs(usuario, body)], { comBody: true });
 rota('(?:PUT|PATCH)', '/api/admin/cbs-ibs/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await admin.alterarCbsIbs(usuario, params.id, body)], { comBody: true });
 rota('DELETE', '/api/admin/cbs-ibs/(?<id>\\d+)', async ({ usuario, params }) => [200, await admin.excluirCbsIbs(usuario, params.id)]);
+rota('GET', '/api/admin/icms', async ({ usuario, url }) => [200, await admin.listarIcms(usuario, url.searchParams)]);
+rota('POST', '/api/admin/icms', async ({ usuario, body }) => [201, await admin.criarIcms(usuario, body)], { comBody: true });
+rota('(?:PUT|PATCH)', '/api/admin/icms/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await admin.alterarIcms(usuario, params.id, body)], { comBody: true });
+rota('DELETE', '/api/admin/icms/(?<id>\\d+)', async ({ usuario, params }) => [200, await admin.excluirIcms(usuario, params.id)]);
 rota('GET', '/api/admin/condicoes-pagamento', async ({ usuario }) => [200, await condicoes.listarCondicoes(usuario)]);
 rota('POST', '/api/admin/condicoes-pagamento', async ({ usuario, body }) => [201, await condicoes.criarCondicao(usuario, body)], { comBody: true });
 rota('(?:PUT|PATCH)', '/api/admin/condicoes-pagamento/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await condicoes.alterarCondicao(usuario, params.id, body)], { comBody: true });

@@ -301,8 +301,8 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
         </>
       )}
       <div className="grid grid-cols-2 gap-3">
-        <label className="block"><span className={rotuloCls}>Início</span><input type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} className={campo} /></label>
-        <label className="block"><span className={rotuloCls}>Fim</span><input type="date" value={fim} min={inicio} onChange={(e) => setFim(e.target.value)} className={campo} /></label>
+        <label className="block"><span className={rotuloCls}>Início</span><input type="date" max="9999-12-31" value={inicio} onChange={(e) => setInicio(e.target.value)} className={campo} /></label>
+        <label className="block"><span className={rotuloCls}>Fim</span><input type="date" max="9999-12-31" value={fim} min={inicio} onChange={(e) => setFim(e.target.value)} className={campo} /></label>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <label className="block"><span className={rotuloCls}>Meta de quantidade</span><input inputMode="decimal" value={qtd} onChange={(e) => setQtd(e.target.value)} placeholder="ex.: 100" className={campo} /></label>

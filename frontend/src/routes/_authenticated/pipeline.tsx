@@ -184,7 +184,7 @@ function NegocioModal({ initial, clientes, onClose, onSave, onDelete, saving }: 
             <label><span className="text-xs font-medium text-muted-foreground">Prob. %</span><input type="number" min={0} max={100} value={form.probabilidade ?? 20} onChange={(e) => setForm({ ...form, probabilidade: Number(e.target.value) })} className={`${inputCls} mt-1`} /></label>
           </div>
           <label className="block"><span className="text-xs font-medium text-muted-foreground">Próxima ação</span><input value={form.proxima_acao ?? ""} onChange={(e) => setForm({ ...form, proxima_acao: e.target.value })} className={`${inputCls} mt-1`} /></label>
-          <label className="block"><span className="text-xs font-medium text-muted-foreground">Data prevista</span><input type="date" value={form.data_fechamento ?? ""} onChange={(e) => setForm({ ...form, data_fechamento: e.target.value })} className={`${inputCls} mt-1`} /></label>
+          <label className="block"><span className="text-xs font-medium text-muted-foreground">Data prevista</span><input type="date" max="9999-12-31" value={form.data_fechamento ?? ""} onChange={(e) => setForm({ ...form, data_fechamento: e.target.value })} className={`${inputCls} mt-1`} /></label>
           <div className="flex justify-between gap-2 pt-2">
             {initial.id ? <button type="button" onClick={() => onDelete(initial.id!)} className="px-4 py-2 rounded-md text-sm text-destructive hover:bg-destructive/10">Excluir</button> : <div />}
             <div className="flex gap-2">

@@ -151,6 +151,8 @@ export type Vigencia = {
   tributo?: Tributo;
   ncm_codigo?: string | null;
   ncm_descricao?: string | null;
+  uf_origem?: string;
+  uf_destino?: string;
 };
 
 export type EventoCadastro = {
@@ -209,6 +211,11 @@ export const adminApi = {
   criarCbsIbs: (body: unknown) => apiFetch<{ vigencia: Vigencia; encerrou_anterior_id: number | null }>("/api/admin/cbs-ibs", json("POST", body)),
   alterarCbsIbs: (id: number, body: unknown) => apiFetch<{ vigencia: Vigencia }>(`/api/admin/cbs-ibs/${id}`, json("PATCH", body)),
   excluirCbsIbs: (id: number) => apiFetch<{ ok: true }>(`/api/admin/cbs-ibs/${id}`, { method: "DELETE" }),
+
+  icms: (p: { origem?: string; destino?: string; situacao?: string }) => apiFetch<{ aliquotas: Vigencia[] }>(`/api/admin/icms${qs(p)}`),
+  criarIcms: (body: unknown) => apiFetch<{ vigencia: Vigencia; encerrou_anterior_id: number | null }>("/api/admin/icms", json("POST", body)),
+  alterarIcms: (id: number, body: unknown) => apiFetch<{ vigencia: Vigencia }>(`/api/admin/icms/${id}`, json("PATCH", body)),
+  excluirIcms: (id: number) => apiFetch<{ ok: true }>(`/api/admin/icms/${id}`, { method: "DELETE" }),
 
   historico: (entidade: string, id: number | string) => apiFetch<{ eventos: EventoCadastro[] }>(`/api/admin/historico/${entidade}/${id}`),
 };

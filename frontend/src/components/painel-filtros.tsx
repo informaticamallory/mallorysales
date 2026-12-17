@@ -66,7 +66,7 @@ export function PainelFiltros({ filtros, opcoes, onChange, ignorados = [], extra
           <input type="date" value={filtros.de} max={filtros.ate} onChange={(e) => e.target.value && onChange({ de: e.target.value })} className={campo} />
         </label>
         <label className="text-xs font-medium text-muted-foreground">Até
-          <input type="date" value={filtros.ate} min={filtros.de} onChange={(e) => e.target.value && onChange({ ate: e.target.value })} className={campo} />
+          <input type="date" max="9999-12-31" value={filtros.ate} min={filtros.de} onChange={(e) => e.target.value && onChange({ ate: e.target.value })} className={campo} />
         </label>
         <label className={`text-xs font-medium text-muted-foreground ${marcar("grupo_id")}`} title={dica("grupo_id")}>Grupo{dica("grupo_id")}
           <select value={filtros.grupo_id ?? ""} onChange={(e) => {

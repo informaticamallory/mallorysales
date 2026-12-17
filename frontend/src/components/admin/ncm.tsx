@@ -97,9 +97,9 @@ export function AbaNcm() {
               <label className="block"><span className={rotulo}>Alíquota de IPI (%) *</span>
                 <input className={campo} inputMode="decimal" placeholder="0,00" value={formNcm.aliquota ?? ""} onChange={(e) => setFormNcm({ ...formNcm, aliquota: e.target.value })} /></label>
               <label className="block"><span className={rotulo}>Início da vigência *</span>
-                <input className={campo} type="date" value={formNcm.vigencia_inicio ?? ""} onChange={(e) => setFormNcm({ ...formNcm, vigencia_inicio: e.target.value })} /></label>
+                <input className={campo} type="date" max="9999-12-31" value={formNcm.vigencia_inicio ?? ""} onChange={(e) => setFormNcm({ ...formNcm, vigencia_inicio: e.target.value })} /></label>
               <label className="block"><span className={rotulo}>Fim da vigência</span>
-                <input className={campo} type="date" min={formNcm.vigencia_inicio} value={formNcm.vigencia_fim ?? ""} onChange={(e) => setFormNcm({ ...formNcm, vigencia_fim: e.target.value })} /></label>
+                <input className={campo} type="date" max="9999-12-31" min={formNcm.vigencia_inicio} value={formNcm.vigencia_fim ?? ""} onChange={(e) => setFormNcm({ ...formNcm, vigencia_fim: e.target.value })} /></label>
               <p className="text-xs text-muted-foreground sm:col-span-3">Sem data de fim, a alíquota vale até uma nova vigência. Alíquotas seguintes: "Nova vigência de IPI", no NCM.</p>
             </div>
           )}

@@ -151,6 +151,13 @@ const VIGENCIAS = {
     chave: (row) => ({ sql: 'tributo = ? AND ncm_codigo <=> ?', params: [row.tributo, row.ncm_codigo] }),
     rotulo: (row) => `${ROTULO_TRIBUTO[row.tributo] ?? row.tributo} ${row.ncm_codigo ? `do NCM ${row.ncm_codigo}` : 'geral'}`,
   },
+  icms: {
+    tabela: 'aliquotas_icms',
+    entidade: 'icms',
+    chave: (row) => ({ sql: 'uf_origem = ? AND uf_destino = ?', params: [row.uf_origem, row.uf_destino] }),
+    rotulo: (row) => `ICMS ${row.uf_origem} → ${row.uf_destino}`,
+    trava: (row) => `crm_vig_icms_${row.uf_origem}_${row.uf_destino}`,
+  },
 };
 
 const formatarVigencia = (r, hoje) => ({
@@ -160,7 +167,7 @@ const formatarVigencia = (r, hoje) => ({
 });
 
 async function travarChave(conn, cfg, row) {
-  const nome = `crm_vig_${cfg.entidade}_${row.tributo ?? ''}_${row.ncm_codigo ?? 'geral'}`;
+  const nome = cfg.trava ? cfg.trava(row) : `crm_vig_${cfg.entidade}_${row.tributo ?? ''}_${row.ncm_codigo ?? 'geral'}`;
   const [[r]] = await conn.query('SELECT GET_LOCK(?, 10) AS ok', [nome]);
   if (!r.ok) throw conflict('Outra alteração desta alíquota está em andamento. Tente novamente.');
   return async () => { await conn.query('SELECT RELEASE_LOCK(?)', [nome]); };
@@ -366,6 +373,53 @@ export async function alterarCbsIbs(usuario, id, body) {
 export async function excluirCbsIbs(usuario, id) {
   exigirAdmin(usuario);
   return excluirVigencia(usuario, VIGENCIAS.cbs_ibs, id);
+}
+
+// ICMS por UF de origem × UF de destino
+const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+function ufValida(valor, rotulo, { obrigatorio = true } = {}) {
+  const uf = texto(valor).toUpperCase();
+  if (!uf && !obrigatorio) return null;
+  if (!UFS.includes(uf)) throw badRequest(`Informe a UF de ${rotulo}.`);
+  return uf;
+}
+
+export async function listarIcms(usuario, searchParams) {
+  exigirAdmin(usuario);
+  const hoje = hojeOperacao();
+  const where = [];
+  const params = [];
+  const origem = ufValida(searchParams.get('origem'), 'origem', { obrigatorio: false });
+  if (origem) { where.push('a.uf_origem = ?'); params.push(origem); }
+  const destino = ufValida(searchParams.get('destino'), 'destino', { obrigatorio: false });
+  if (destino) { where.push('a.uf_destino = ?'); params.push(destino); }
+  const situacao = texto(searchParams.get('situacao')).toUpperCase();
+  if (situacao === 'VIGENTE') { where.push('a.vigencia_inicio <= ? AND (a.vigencia_fim IS NULL OR a.vigencia_fim >= ?)'); params.push(hoje, hoje); }
+  const [rows] = await getPool().query(
+    `SELECT a.*, u.nome AS atualizado_por_nome
+       FROM aliquotas_icms a LEFT JOIN usuarios u ON u.id = a.atualizado_por
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY a.uf_origem, a.uf_destino, a.vigencia_inicio DESC LIMIT 3000`,
+    params,
+  );
+  return { aliquotas: rows.map((r) => formatarVigencia(r, hoje)) };
+}
+
+export async function criarIcms(usuario, body) {
+  exigirAdmin(usuario);
+  const uf_origem = ufValida(body.uf_origem, 'origem');
+  const uf_destino = ufValida(body.uf_destino, 'destino');
+  return criarVigencia(usuario, VIGENCIAS.icms, { uf_origem, uf_destino, ...dadosVigencia(body) });
+}
+
+export async function alterarIcms(usuario, id, body) {
+  exigirAdmin(usuario);
+  return alterarVigencia(usuario, VIGENCIAS.icms, id, body);
+}
+
+export async function excluirIcms(usuario, id) {
+  exigirAdmin(usuario);
+  return excluirVigencia(usuario, VIGENCIAS.icms, id);
 }
 
 // ── Produtos ─────────────────────────────────────────────────────────────

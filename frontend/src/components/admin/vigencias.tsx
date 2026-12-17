@@ -44,9 +44,9 @@ export function VigenciaModal({ titulo, subtitulo, form, setForm, salvando, erro
         <label className="block"><span className={rotulo}>Alíquota (%) *</span>
           <input className={campo} inputMode="decimal" disabled={form.iniciada} value={form.aliquota} onChange={(e) => set({ aliquota: e.target.value })} /></label>
         <label className="block"><span className={rotulo}>Início *</span>
-          <input type="date" className={campo} disabled={form.iniciada} value={form.vigencia_inicio} onChange={(e) => set({ vigencia_inicio: e.target.value })} /></label>
+          <input type="date" max="9999-12-31" className={campo} disabled={form.iniciada} value={form.vigencia_inicio} onChange={(e) => set({ vigencia_inicio: e.target.value })} /></label>
         <label className="block"><span className={rotulo}>Fim (opcional)</span>
-          <input type="date" className={campo} value={form.vigencia_fim} min={form.vigencia_inicio || undefined} onChange={(e) => set({ vigencia_fim: e.target.value })} /></label>
+          <input type="date" max="9999-12-31" className={campo} value={form.vigencia_fim} min={form.vigencia_inicio || undefined} onChange={(e) => set({ vigencia_fim: e.target.value })} /></label>
       </div>
       <label className="block"><span className={rotulo}>Observação (ex.: base legal)</span>
         <input className={campo} maxLength={255} value={form.observacao} onChange={(e) => set({ observacao: e.target.value })} /></label>

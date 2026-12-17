@@ -499,10 +499,10 @@ function PedidosPage() {
 
         <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200/80 bg-white/80 p-3 shadow-sm md:grid-cols-4 xl:grid-cols-8">
           <label className="text-xs font-medium text-muted-foreground">De
-            <input type="date" value={busca2.de ?? ""} onChange={(e) => setFiltroServidor({ de: e.target.value })} className={filtroCls} />
+            <input type="date" max="9999-12-31" value={busca2.de ?? ""} onChange={(e) => setFiltroServidor({ de: e.target.value })} className={filtroCls} />
           </label>
           <label className="text-xs font-medium text-muted-foreground">Até
-            <input type="date" value={busca2.ate ?? ""} onChange={(e) => setFiltroServidor({ ate: e.target.value })} className={filtroCls} />
+            <input type="date" max="9999-12-31" value={busca2.ate ?? ""} onChange={(e) => setFiltroServidor({ ate: e.target.value })} className={filtroCls} />
           </label>
           <label className="text-xs font-medium text-muted-foreground">Tipo
             <select value={busca2.tipo ?? ""} onChange={(e) => setFiltroServidor({ tipo: e.target.value as FiltrosCarteira["tipo"] })} className={filtroCls}>
@@ -1518,14 +1518,14 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
               </select>
             </label>
             <label><span className="text-sm font-medium text-muted-foreground">Data de Faturamento</span>
-              <input type="date" value={pedido.data_faturamento} onChange={(e) => setPedido({ data_faturamento: e.target.value })} className={inputCls} />
+              <input type="date" max="9999-12-31" value={pedido.data_faturamento} onChange={(e) => setPedido({ data_faturamento: e.target.value })} className={inputCls} />
             </label>
             <label><span className="text-sm font-medium text-muted-foreground">Data de Entrega</span>
-              <input type="date" value={pedido.data_entrega} onChange={(e) => setPedido({ data_entrega: e.target.value })} className={inputCls} />
+              <input type="date" max="9999-12-31" value={pedido.data_entrega} onChange={(e) => setPedido({ data_entrega: e.target.value })} className={inputCls} />
             </label>
             {orcamento && (
               <label><span className="text-sm font-medium text-muted-foreground">Validade do orçamento</span>
-                <input type="date" value={pedido.validade_orcamento} onChange={(e) => setPedido({ validade_orcamento: e.target.value })} className={inputCls} />
+                <input type="date" max="9999-12-31" value={pedido.validade_orcamento} onChange={(e) => setPedido({ validade_orcamento: e.target.value })} className={inputCls} />
               </label>
             )}
           </div>
