@@ -7,9 +7,11 @@ import type { AliquotaCbsIbs } from "@/lib/offline/tipos";
 
 export type ColunaItem = { chave: string; rotulo: string; grupo: string; padrao: boolean };
 
-// Ordem das colunas no grid (Produto, Qtd, Preço unit. e Total são fixas e ficam fora desta lista).
+// Colunas opcionais, escolhidas no botão "Colunas" (Produto, Qtd, Preço unit. e Total são fixas).
 export const COLUNAS_ITENS: ColunaItem[] = [
+  { chave: "codigo", rotulo: "Cód. SAP", grupo: "Pedido", padrao: false },
   { chave: "ncm", rotulo: "NCM", grupo: "Pedido", padrao: false },
+  { chave: "unid", rotulo: "Unid.", grupo: "Pedido", padrao: false },
   { chave: "preco_tabela", rotulo: "Preço tabela", grupo: "Pedido", padrao: true },
   { chave: "desc_max", rotulo: "Desc. máx.", grupo: "Pedido", padrao: true },
   { chave: "bc_cbs", rotulo: "BC CBS/IBS", grupo: "CBS/IBS", padrao: false },
@@ -24,8 +26,41 @@ export const COLUNAS_ITENS: ColunaItem[] = [
   { chave: "valor_ipi", rotulo: "Valor IPI", grupo: "IPI", padrao: false },
   { chave: "total_impostos", rotulo: "Total c/ impostos", grupo: "Total", padrao: false },
 ];
-// Colunas que vêm antes de Preço unit. / Total; as demais vêm depois.
-export const COLUNAS_ANTES = new Set(["ncm", "preco_tabela", "desc_max"]);
+// Ordem do grid igual à planilha do pedido (Dados base → Valor s/ impostos → CBS/IBS → ICMS → IPI → Total c/ impostos).
+// Ligar ou desligar uma coluna não muda a posição das outras.
+export type Faixa = "base" | "valor" | "cbs" | "icms" | "ipi" | "total";
+export const FAIXAS: Record<Faixa, { rotulo: string; cor: string }> = {
+  base: { rotulo: "Dados base", cor: "bg-slate-500/10 text-slate-700 dark:text-slate-300" },
+  valor: { rotulo: "Valor s/ impostos", cor: "bg-slate-500/15 text-slate-700 dark:text-slate-300" },
+  cbs: { rotulo: "CBS/IBS", cor: "bg-sky-500/15 text-sky-800 dark:text-sky-300" },
+  icms: { rotulo: "ICMS", cor: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300" },
+  ipi: { rotulo: "IPI", cor: "bg-violet-500/15 text-violet-800 dark:text-violet-300" },
+  total: { rotulo: "Total c/ impostos", cor: "bg-amber-500/15 text-amber-800 dark:text-amber-300" },
+};
+const ORDEM_GRID: { chave: string; faixa: Faixa; fixa?: boolean }[] = [
+  { chave: "produto", faixa: "base", fixa: true }, { chave: "codigo", faixa: "base" }, { chave: "ncm", faixa: "base" },
+  { chave: "qtd", faixa: "base", fixa: true }, { chave: "unid", faixa: "base" },
+  { chave: "preco_tabela", faixa: "valor" }, { chave: "desc_max", faixa: "valor" },
+  { chave: "preco_unit", faixa: "valor", fixa: true }, { chave: "total", faixa: "valor", fixa: true },
+  { chave: "bc_cbs", faixa: "cbs" }, { chave: "aliq_cbs", faixa: "cbs" }, { chave: "valor_cbs", faixa: "cbs" },
+  { chave: "bc_icms", faixa: "icms" }, { chave: "aliq_icms", faixa: "icms" }, { chave: "valor_icms", faixa: "icms" }, { chave: "valor_desonerado", faixa: "icms" },
+  { chave: "bc_ipi", faixa: "ipi" }, { chave: "aliq_ipi", faixa: "ipi" }, { chave: "valor_ipi", faixa: "ipi" },
+  { chave: "total_impostos", faixa: "total" },
+];
+const ROTULOS_FIXOS: Record<string, string> = { produto: "Produto", qtd: "Qtd", preco_unit: "Preço unit.", total: "Total" };
+
+// Colunas do grid na ordem da planilha (fixas + escolhidas) e as faixas de grupo com quantas colunas cada uma cobre.
+export function colunasDoGrid(visiveis: string[]) {
+  const colunas = ORDEM_GRID.filter((c) => c.fixa || visiveis.includes(c.chave)).map((c) => ({
+    ...c, rotulo: ROTULOS_FIXOS[c.chave] ?? COLUNAS_ITENS.find((x) => x.chave === c.chave)?.rotulo ?? c.chave,
+  }));
+  const faixas: { faixa: Faixa; colunas: number }[] = [];
+  for (const c of colunas) {
+    const ultima = faixas[faixas.length - 1];
+    if (ultima?.faixa === c.faixa) ultima.colunas += 1; else faixas.push({ faixa: c.faixa, colunas: 1 });
+  }
+  return { colunas, faixas };
+}
 
 const CHAVE_STORAGE = "mallosales.pedido.colunas.v1";
 const PADRAO = COLUNAS_ITENS.filter((c) => c.padrao).map((c) => c.chave);

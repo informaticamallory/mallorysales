@@ -4,7 +4,7 @@ import { Fragment, useEffect, useState, useMemo, useRef } from "react";
 import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/client";
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
-import { aliquotaCbsIbs, BotaoColunas, BotaoInfoImpostos, COLUNAS_ANTES, useColunasItens } from "@/components/pedido-itens-colunas";
+import { aliquotaCbsIbs, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
 import { fmtMoney, fmtDate, getPedidoStatus, hojeLocal } from "@/lib/format";
 import {
   dataHoraBr, ENVIO_LABEL, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
@@ -1210,9 +1210,8 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
   const [grupo, setGrupo] = useState("");
   const [codigoBusca, setCodigoBusca] = useState("");
   const colunasItens = useColunasItens();
-  const colunasAntes = colunasItens.colunas.filter((c) => COLUNAS_ANTES.has(c.chave));
-  const colunasDepois = colunasItens.colunas.filter((c) => !COLUNAS_ANTES.has(c.chave));
-  const totalColunas = 4 + colunasItens.colunas.length;
+  const grid = colunasDoGrid(colunasItens.visiveis); // ordem da planilha do pedido, com as faixas de grupo
+  const totalColunas = grid.colunas.length;
   const [clienteOpen, setClienteOpen] = useState(false);
   const [clienteBusca, setClienteBusca] = useState(() => {
     const cliente = clientes.find((c) => Number(c.id) === Number(pedido.cliente_id));
@@ -1577,13 +1576,17 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             <div className="border border-slate-200/80 rounded-lg overflow-x-auto">
               <table className="w-full min-w-[860px] text-sm">
                 <thead className="bg-slate-50/80 text-slate-500">
+                  <tr className="text-xs">
+                    {grid.faixas.map((f, i) => (
+                      <th key={`${f.faixa}${i}`} colSpan={f.colunas} className={`whitespace-nowrap border-b border-l border-slate-200/80 px-4 py-1.5 text-center font-semibold first:border-l-0 ${FAIXAS[f.faixa].cor}`}>
+                        {FAIXAS[f.faixa].rotulo}
+                      </th>
+                    ))}
+                  </tr>
                   <tr>
-                    <th className="text-left px-4 py-3 min-w-[220px]">Produto</th>
-                    <th className="text-right px-4 py-3 w-28">Qtd</th>
-                    {colunasAntes.map((c) => <th key={c.chave} className="whitespace-nowrap text-right px-4 py-3">{c.rotulo}</th>)}
-                    <th className="text-right px-4 py-3 w-36">Preço unit.</th>
-                    <th className="text-right px-4 py-3 w-36">Total</th>
-                    {colunasDepois.map((c) => <th key={c.chave} className="whitespace-nowrap text-right px-4 py-3">{c.rotulo}</th>)}
+                    {grid.colunas.map((c) => (
+                      <th key={c.chave} className={`whitespace-nowrap px-4 py-3 ${c.chave === "produto" ? "min-w-[220px] text-left" : c.chave === "codigo" || c.chave === "unid" ? "text-left" : "text-right"} ${c.chave === "qtd" ? "w-28" : c.chave === "preco_unit" || c.chave === "total" ? "w-36" : ""}`}>{c.rotulo}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -1599,6 +1602,8 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                     const aliqCbs = aliquotaCbsIbs(opcoes?.aliquotasCbsIbs, produto.ncm_codigo, pedido.data_faturamento || hojeLocal());
                     const celula = (chave: string) => {
                       switch (chave) {
+                        case "codigo": return produto.codigo_sap ?? "—";
+                        case "unid": return produto.unidade || "—";
                         case "ncm": return produto.ncm_codigo ?? "—";
                         case "preco_tabela": return fmtMoney(produto.preco_base);
                         case "desc_max": return `${produto.desconto_max_pct}%`;
@@ -1608,28 +1613,35 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                         default: return "—";
                       }
                     };
-                    const td = (chave: string) => <td key={chave} className={`whitespace-nowrap px-4 py-3 text-right ${chave === "desc_max" || chave === "ncm" ? "text-muted-foreground" : ""}`}>{celula(chave)}</td>;
-                    return (
-                      <tr key={produto.id} className={`border-t border-slate-100 transition-colors ${linha?.erro ? "bg-rose-50/70" : linha?.alerta ? "bg-amber-50/70" : "hover:bg-slate-50/60"}`}>
-                        <td className="px-4 py-3">
+                    const td = (chave: string) => <td key={chave} className={`whitespace-nowrap px-4 py-3 ${chave === "codigo" || chave === "unid" ? "text-left" : "text-right"} ${["desc_max", "ncm", "codigo", "unid"].includes(chave) ? "text-muted-foreground" : ""}`}>{celula(chave)}</td>;
+                    const fixas: Record<string, React.ReactNode> = {
+                      produto: (
+                        <td key="produto" className="px-4 py-3">
                           <div className="font-semibold">{produto.descricao}</div>
                           <div className="text-xs text-muted-foreground">SAP: {produto.codigo_sap ?? "—"} · {produto.unidade}</div>
                           {linha?.erro && <div className="text-xs font-medium text-rose-700">{linha.erro}</div>}
                           {linha?.alerta && <div className="text-xs font-medium text-amber-800">{linha.alerta}</div>}
                         </td>
-                        <td className="px-4 py-3 text-right"><input type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" aria-label={`Quantidade de ${produto.descricao}`} value={quantidade}
+                      ),
+                      qtd: (
+                        <td key="qtd" className="px-4 py-3 text-right"><input type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" aria-label={`Quantidade de ${produto.descricao}`} value={quantidade}
                           // o 0 some ao tocar e fica só o que for digitado; saindo vazio, volta o 0
                           onFocus={() => { if (parseNumero(quantidade) === 0) atualizarItem(produto, { quantidade: "" }); }}
                           onBlur={(e) => { if (e.target.value.trim() === "") atualizarItem(produto, { quantidade: "0" }); }}
                           onChange={(e) => atualizarItem(produto, { quantidade: e.target.value.replace(/\D/g, "") })} className="w-24 px-3 py-2 rounded-md border border-slate-200 bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/60" /></td>
-                        {colunasAntes.map((c) => td(c.chave))}
-                        <td className="px-4 py-3 text-right"><input type="text" inputMode="decimal" autoComplete="off" aria-label={`Preço unitário de ${produto.descricao}`} value={preco}
+                      ),
+                      preco_unit: (
+                        <td key="preco_unit" className="px-4 py-3 text-right"><input type="text" inputMode="decimal" autoComplete="off" aria-label={`Preço unitário de ${produto.descricao}`} value={preco}
                           // ao tocar, o preço inteiro fica selecionado: digitar substitui; sem mexer, fica o da tabela
                           onFocus={(e) => { const el = e.currentTarget; setTimeout(() => el.select(), 0); }}
                           onBlur={(e) => { if (e.target.value.trim() === "") atualizarItem(produto, { preco_unitario: String(produto.preco_base) }); }}
                           onChange={(e) => atualizarItem(produto, { preco_unitario: e.target.value.replace(/[^\d.,]/g, "") })} className={`w-28 px-3 py-2 rounded-md border bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 ${linha?.erro ? "border-rose-400" : linha?.alerta ? "border-amber-400" : "border-slate-200 focus:border-primary/60"}`} /></td>
-                        <td className="px-4 py-3 text-right font-semibold">{fmtMoney(subtotal)}</td>
-                        {colunasDepois.map((c) => td(c.chave))}
+                      ),
+                      total: <td key="total" className="px-4 py-3 text-right font-semibold">{fmtMoney(subtotal)}</td>,
+                    };
+                    return (
+                      <tr key={produto.id} className={`border-t border-slate-100 transition-colors ${linha?.erro ? "bg-rose-50/70" : linha?.alerta ? "bg-amber-50/70" : "hover:bg-slate-50/60"}`}>
+                        {grid.colunas.map((c) => fixas[c.chave] ?? td(c.chave))}
                       </tr>
                     );
                   })}
