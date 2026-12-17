@@ -51,8 +51,9 @@ export function AbaCbsIbs() {
         </select>
       </div>
       <p className="rounded-md bg-amber-50 p-3 text-xs text-amber-900">
-        Os critérios aprovados pela empresa para CBS e IBS (por exemplo, por UF de destino ou por classificação tributária) e a regra de
-        cálculo no pedido ainda estão pendentes. Por enquanto este cadastro guarda as alíquotas e as vigências; os pedidos não calculam esses tributos. O IBS é cadastrado por esfera (IBS Estad. e IBS Munic.); quando o cálculo entrar, o IBS do item será a soma das duas.
+        O pedido usa estas alíquotas para estimar os impostos dos itens: soma CBS + IBS Estad. + IBS Munic. vigentes na data de faturamento
+        (a do NCM do produto vale antes da geral). Sem alíquota vigente na data, os impostos do item aparecem como "—". Critérios por UF de destino
+        ou por classificação tributária ainda não entram no cálculo. O cálculo oficial é o do SAP.
       </p>
       {error && <ErroLinha mensagem={(error as Error).message} />}
       <TabelaVigencias vigencias={data?.aliquotas ?? []} carregando={isLoading}

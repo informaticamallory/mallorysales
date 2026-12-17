@@ -4,7 +4,7 @@ import { Fragment, useEffect, useState, useMemo, useRef } from "react";
 import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/client";
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
-import { aliquotaCbsIbs, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
+import { aliquotaCbsIbs, aliquotaIpi, calcularImpostos, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
 import { fmtMoney, fmtDate, getPedidoStatus, hojeLocal } from "@/lib/format";
 import {
   dataHoraBr, ENVIO_LABEL, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
@@ -1598,16 +1598,26 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                     const quantidade = item?.quantidade ?? "0";
                     const preco = item?.preco_unitario ?? String(produto.preco_base);
                     const subtotal = parseNumero(quantidade) > 0 ? parseNumero(quantidade) * parseNumero(preco) : 0;
-                    // Estimativa: só a CBS/IBS é calculada; ICMS, IPI e total com impostos ainda sem regra ("—").
-                    const aliqCbs = aliquotaCbsIbs(opcoes?.aliquotasCbsIbs, produto.ncm_codigo, pedido.data_faturamento || hojeLocal());
+                    // Estimativa conforme a planilha de cálculo (CBS/IBS e IPI cadastrados no Admin; ICMS 12% fixo; Manaus Fab sem CBS/IBS).
+                    const dataFat = pedido.data_faturamento || hojeLocal();
+                    const imp = calcularImpostos(subtotal, aliquotaCbsIbs(opcoes?.aliquotasCbsIbs, produto.ncm_codigo, dataFat), aliquotaIpi(opcoes?.aliquotasIpi, produto.ncm_codigo, dataFat), pedido.tipo_pedido);
+                    const pct = (v: number) => `${v.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}%`;
+                    const din = (v: number | null) => (v == null ? "—" : fmtMoney(Math.round(v * 100) / 100));
                     const celula = (chave: string) => {
                       switch (chave) {
                         case "ncm": return produto.ncm_codigo ?? "—";
                         case "preco_tabela": return fmtMoney(produto.preco_base);
                         case "desc_max": return `${produto.desconto_max_pct}%`;
-                        case "bc_cbs": return aliqCbs == null ? "—" : fmtMoney(subtotal);
-                        case "aliq_cbs": return aliqCbs == null ? "—" : `${aliqCbs.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}%`;
-                        case "valor_cbs": return aliqCbs == null ? "—" : fmtMoney(Math.round(subtotal * aliqCbs) / 100);
+                        case "bc_cbs": return imp.aliqCbs == null ? "—" : fmtMoney(subtotal);
+                        case "aliq_cbs": return imp.aliqCbs == null ? "—" : pct(imp.aliqCbs);
+                        case "valor_cbs": return din(imp.valorCbs);
+                        case "bc_icms": return din(imp.bcIcms);
+                        case "aliq_icms": return pct(imp.aliqIcms);
+                        case "valor_icms": return din(imp.valorIcms);
+                        case "bc_ipi": return din(imp.bcIpi);
+                        case "aliq_ipi": return pct(imp.aliqIpi);
+                        case "valor_ipi": return din(imp.valorIpi);
+                        case "total_impostos": return din(imp.totalComImpostos);
                         default: return "—";
                       }
                     };

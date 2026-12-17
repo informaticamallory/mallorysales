@@ -87,6 +87,21 @@ export async function aliquotasCbsIbs(conn, produtos, hoje) {
   return rows.map((r) => ({ ...r, aliquota: Number(r.aliquota) }));
 }
 
+// Alíquotas de IPI (em %) dos NCMs dos produtos, ainda em vigor ou futuras (cadastro NCM e IPI do Admin).
+// A tela escolhe a vigente na data de faturamento. Só serve para a estimativa; o cálculo oficial é o do SAP.
+export async function aliquotasIpi(conn, produtos, hoje) {
+  const ncms = [...new Set(produtos.map((p) => p.ncm_codigo).filter(Boolean))];
+  if (!ncms.length) return [];
+  const [rows] = await conn.query(
+    `SELECT ncm_codigo, aliquota, vigencia_inicio, vigencia_fim
+       FROM ncm_ipi_vigencias
+      WHERE (vigencia_fim IS NULL OR vigencia_fim >= ?) AND ncm_codigo IN (?)
+      ORDER BY ncm_codigo, vigencia_inicio`,
+    [hoje, ncms],
+  );
+  return rows.map((r) => ({ ...r, aliquota: Number(r.aliquota) }));
+}
+
 export function precoMinimo(precoBase, descontoMaxPct) {
   return Math.round(Number(precoBase) * (1 - Number(descontoMaxPct) / 100) * 100) / 100;
 }
@@ -120,6 +135,7 @@ export async function opcoesDoPedido(usuario, clienteId) {
     tabela: tabela ? { id: tabela.id, nome: tabela.nome, vigencia_inicio: tabela.vigencia_inicio, vigencia_fim: tabela.vigencia_fim } : null,
     produtos,
     aliquotasCbsIbs: produtos.length ? await aliquotasCbsIbs(conn, produtos, hojeOperacao()) : [],
+    aliquotasIpi: produtos.length ? await aliquotasIpi(conn, produtos, hojeOperacao()) : [],
     grupos: [...new Set(produtos.map((p) => p.grupo))],
     ...listas,
     condicaoPadrao: condicaoCliente?.descricao ?? listas.condicoesPagamento[0]?.descricao ?? null,

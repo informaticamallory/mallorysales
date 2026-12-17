@@ -1,9 +1,9 @@
 // Grid de itens do pedido: colunas opcionais (escolhidas pelo usuário, salvas neste aparelho) e o balão com as
-// explicações dos impostos. Por enquanto só a CBS/IBS é calculada (estimativa, com as alíquotas cadastradas no Admin);
-// ICMS, IPI e Total c/ impostos aparecem como "—" até a regra de alíquota do ICMS ser definida. O cálculo oficial é o do SAP.
+// explicações dos impostos. Estimativa conforme a planilha de cálculo: CBS/IBS e IPI com as alíquotas cadastradas no
+// Admin (vigentes na data de faturamento), ICMS 12% fixo por enquanto. O cálculo oficial é o do SAP.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import type { AliquotaCbsIbs } from "@/lib/offline/tipos";
+import type { AliquotaCbsIbs, AliquotaIpi } from "@/lib/offline/tipos";
 
 export type ColunaItem = { chave: string; rotulo: string; grupo: string; padrao: boolean };
 
@@ -100,6 +100,41 @@ export function aliquotaCbsIbs(aliquotas: AliquotaCbsIbs[] | undefined, ncm: str
   return partes.length ? Math.round(partes.reduce((s, v) => s + v, 0) * 10000) / 10000 : null;
 }
 
+// Alíquota de IPI (%) do NCM vigente na data (cadastro NCM e IPI). null = produto sem NCM ou sem vigência na data ("—").
+export function aliquotaIpi(aliquotas: AliquotaIpi[] | undefined, ncm: string | null | undefined, data: string): number | null {
+  if (!ncm || !aliquotas?.length) return null;
+  // A lista vem ordenada por início da vigência: a última que vale na data é a atual.
+  const validas = aliquotas.filter((a) => a.ncm_codigo === ncm && a.vigencia_inicio <= data && (!a.vigencia_fim || a.vigencia_fim >= data));
+  return validas.length ? validas[validas.length - 1].aliquota : null;
+}
+
+// Regras da planilha "Portal Pedidos - cálculo impostos" (aba 1). Pelo tipo de pedido, só o Manaus Fab (ZBNM)
+// zera a CBS/IBS; a alíquota do IPI vem do cadastro de NCM. ICMS 12% fixo por enquanto (sem regra por UF).
+// Estimativa; o cálculo oficial é o do SAP.
+export const ALIQ_ICMS_PADRAO = 12;
+function cbsZeradaNoTipo(tipoPedido: string | null | undefined) {
+  return /manaus\s*fab/.test(String(tipoPedido ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase());
+}
+
+export type ImpostosItem = {
+  aliqCbs: number | null; valorCbs: number | null; bcIcms: number | null; aliqIcms: number; valorIcms: number | null;
+  bcIpi: number | null; aliqIpi: number; valorIpi: number | null; totalComImpostos: number | null;
+};
+// valor = valor líquido total do item (qtd × preço unit.). Sem CBS/IBS cadastrada, o que depende dela fica null ("—").
+// Produto sem NCM ou sem IPI vigente na data: IPI 0% (decisão do usuário: o total aparece mesmo sem o cadastro).
+export function calcularImpostos(valor: number, aliqCbsCadastrada: number | null, aliqIpiCadastrada: number | null, tipoPedido: string | null | undefined): ImpostosItem {
+  const aliqCbs = cbsZeradaNoTipo(tipoPedido) ? 0 : aliqCbsCadastrada;
+  const aliqIpi = aliqIpiCadastrada ?? 0;
+  const aliqIcms = ALIQ_ICMS_PADRAO;
+  if (aliqCbs == null) return { aliqCbs: null, valorCbs: null, bcIcms: null, aliqIcms, valorIcms: null, bcIpi: null, aliqIpi, valorIpi: null, totalComImpostos: null };
+  const valorCbs = valor * aliqCbs / 100;
+  const bcIcms = (valor + valorCbs) / (1 - aliqIcms / 100); // ICMS "por dentro": ex. 12% → ÷ 0,88
+  const valorIcms = bcIcms * aliqIcms / 100;
+  const bcIpi = valor + valorIcms;
+  const valorIpi = bcIpi * aliqIpi / 100;
+  return { aliqCbs, valorCbs, bcIcms, aliqIcms, valorIcms, bcIpi, aliqIpi, valorIpi, totalComImpostos: valor + valorCbs + valorIcms + valorIpi };
+}
+
 // Lista/balão flutuante: desenhado no <body> (não é cortado pela janela do pedido), abre para baixo ou para cima
 // conforme o espaço livre na tela, com altura limitada a esse espaço (rolagem própria). Rolar a página fecha.
 function useFlutuante(aberto: boolean, fechar: () => void, alturaMax: number) {
@@ -174,15 +209,16 @@ export function BotaoColunas({ visiveis, alternar, restaurar }: { visiveis: stri
 
 const EXPLICACOES: [string, string][] = [
   ["BC CBS/IBS", "Base de cálculo da CBS/IBS: valor dos produtos sem impostos."],
-  ["Alíq. CBS/IBS", "CBS + IBS Estadual + IBS Municipal, conforme as vigências cadastradas na Administração."],
+  ["Alíq. CBS/IBS", "CBS + IBS Estadual + IBS Municipal, conforme as vigências cadastradas na Administração. Pedido Manaus Fab (ZBNM): 0%."],
   ["Valor CBS/IBS", "Alíq. CBS/IBS × BC CBS/IBS."],
   ["BC ICMS", "(Valor da mercadoria + CBS/IBS) ÷ (1 − alíquota do ICMS). Ex.: alíquota 12% → ÷ 0,88."],
-  ["Alíq. ICMS", "Alíquota do ICMS."],
+  ["Alíq. ICMS", "12% por enquanto (ainda sem regra por estado)."],
   ["Valor ICMS", "Alíq. ICMS × BC ICMS."],
-  ["Valor desonerado", "Valor do ICMS desonerado."],
+  ["Valor desonerado", "Valor do ICMS desonerado (ainda sem regra: \"—\")."],
   ["BC IPI", "Valor da mercadoria + Valor ICMS."],
-  ["Alíq. IPI", "Alíquota do IPI conforme o NCM do produto."],
+  ["Alíq. IPI", "Alíquota do IPI conforme a NCM do produto (cadastro NCM e IPI), vigente na data de faturamento."],
   ["Valor IPI", "Alíq. IPI × BC IPI."],
+  ["Total c/ impostos", "Valor da mercadoria + CBS/IBS + ICMS + IPI."],
 ];
 
 // Abre ao passar o mouse; tocar/clicar fixa o balão aberto (no celular só o toque funciona).
@@ -216,7 +252,7 @@ export function BotaoInfoImpostos() {
             ))}
           </dl>
           <p className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">
-            Por enquanto só a CBS/IBS é calculada. ICMS, IPI e Total c/ impostos aparecem como "—" até a alíquota do ICMS ser definida. O cálculo oficial é o do SAP.
+            Estimativa conforme a planilha de cálculo, com as alíquotas vigentes na data de faturamento (ICMS 12% fixo por enquanto). Sem alíquota cadastrada, o valor aparece como "—". O cálculo oficial é o do SAP.
           </p>
         </div>,
         document.body,
