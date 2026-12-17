@@ -1585,7 +1585,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                   </tr>
                   <tr>
                     {grid.colunas.map((c) => (
-                      <th key={c.chave} className={`whitespace-nowrap px-4 py-3 ${c.chave === "produto" ? "min-w-[220px] text-left" : c.chave === "codigo" || c.chave === "unid" ? "text-left" : "text-right"} ${c.chave === "qtd" ? "w-28" : c.chave === "preco_unit" || c.chave === "total" ? "w-36" : ""}`}>{c.rotulo}</th>
+                      <th key={c.chave} className={`whitespace-nowrap px-4 py-3 ${c.chave === "produto" ? "min-w-[220px] text-left" : "text-right"} ${c.chave === "qtd" ? "w-28" : c.chave === "preco_unit" || c.chave === "total" ? "w-36" : ""}`}>{c.rotulo}</th>
                     ))}
                   </tr>
                 </thead>
@@ -1602,8 +1602,6 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                     const aliqCbs = aliquotaCbsIbs(opcoes?.aliquotasCbsIbs, produto.ncm_codigo, pedido.data_faturamento || hojeLocal());
                     const celula = (chave: string) => {
                       switch (chave) {
-                        case "codigo": return produto.codigo_sap ?? "—";
-                        case "unid": return produto.unidade || "—";
                         case "ncm": return produto.ncm_codigo ?? "—";
                         case "preco_tabela": return fmtMoney(produto.preco_base);
                         case "desc_max": return `${produto.desconto_max_pct}%`;
@@ -1613,7 +1611,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                         default: return "—";
                       }
                     };
-                    const td = (chave: string) => <td key={chave} className={`whitespace-nowrap px-4 py-3 ${chave === "codigo" || chave === "unid" ? "text-left" : "text-right"} ${["desc_max", "ncm", "codigo", "unid"].includes(chave) ? "text-muted-foreground" : ""}`}>{celula(chave)}</td>;
+                    const td = (chave: string) => <td key={chave} className={`whitespace-nowrap px-4 py-3 text-right ${["desc_max", "ncm"].includes(chave) ? "text-muted-foreground" : ""}`}>{celula(chave)}</td>;
                     const fixas: Record<string, React.ReactNode> = {
                       produto: (
                         <td key="produto" className="px-4 py-3">

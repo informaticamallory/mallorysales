@@ -9,9 +9,7 @@ export type ColunaItem = { chave: string; rotulo: string; grupo: string; padrao:
 
 // Colunas opcionais, escolhidas no botão "Colunas" (Produto, Qtd, Preço unit. e Total são fixas).
 export const COLUNAS_ITENS: ColunaItem[] = [
-  { chave: "codigo", rotulo: "Cód. SAP", grupo: "Pedido", padrao: false },
   { chave: "ncm", rotulo: "NCM", grupo: "Pedido", padrao: false },
-  { chave: "unid", rotulo: "Unid.", grupo: "Pedido", padrao: false },
   { chave: "preco_tabela", rotulo: "Preço tabela", grupo: "Pedido", padrao: true },
   { chave: "desc_max", rotulo: "Desc. máx.", grupo: "Pedido", padrao: true },
   { chave: "bc_cbs", rotulo: "BC CBS/IBS", grupo: "CBS/IBS", padrao: false },
@@ -38,8 +36,9 @@ export const FAIXAS: Record<Faixa, { rotulo: string; cor: string }> = {
   total: { rotulo: "Total c/ impostos", cor: "bg-amber-500/15 text-amber-800 dark:text-amber-300" },
 };
 const ORDEM_GRID: { chave: string; faixa: Faixa; fixa?: boolean }[] = [
-  { chave: "produto", faixa: "base", fixa: true }, { chave: "codigo", faixa: "base" }, { chave: "ncm", faixa: "base" },
-  { chave: "qtd", faixa: "base", fixa: true }, { chave: "unid", faixa: "base" },
+  // Cód. SAP e unidade ficam embaixo do nome do produto (sem coluna própria, para o grid ficar mais limpo)
+  { chave: "produto", faixa: "base", fixa: true }, { chave: "ncm", faixa: "base" },
+  { chave: "qtd", faixa: "base", fixa: true },
   { chave: "preco_tabela", faixa: "valor" }, { chave: "desc_max", faixa: "valor" },
   { chave: "preco_unit", faixa: "valor", fixa: true }, { chave: "total", faixa: "valor", fixa: true },
   { chave: "bc_cbs", faixa: "cbs" }, { chave: "aliq_cbs", faixa: "cbs" }, { chave: "valor_cbs", faixa: "cbs" },
