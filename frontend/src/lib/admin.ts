@@ -51,7 +51,7 @@ export type LinhaImportacao = {
   resp?: string | null;
   gerente?: string | null;
   descricao?: string;
-  // importação de preços / cliente × tabelas
+  // importação de preços
   tabela?: string;
   preco?: number | null;
   vigencia?: string;
@@ -218,8 +218,6 @@ export const adminApi = {
   excluirPrecoVigencia: (id: number) => apiFetch<{ ok: true }>(`/api/admin/preco-vigencias/${id}`, { method: "DELETE" }),
   importarPrecos: (modo: "previa" | "aplicar", body: { nome_arquivo: string; conteudo_base64: string }) =>
     apiFetch<ResultadoImportacao>(`/api/admin/precos/importar?modo=${modo}`, json("POST", body)),
-  importarClienteTabelas: (modo: "previa" | "aplicar", body: { nome_arquivo: string; conteudo_base64: string }) =>
-    apiFetch<ResultadoImportacao>(`/api/admin/clientes-tabelas/importar?modo=${modo}`, json("POST", body)),
   importarClientes: (modo: "previa" | "aplicar", body: { nome_arquivo: string; conteudo_base64: string }) =>
     apiFetch<ResultadoImportacao>(`/api/admin/clientes/importar?modo=${modo}`, json("POST", body)),
   consultaPreco: (p: { cliente: string; produto: string; data: string }) => apiFetch<ConsultaPreco>(`/api/admin/precos/consulta${qs(p)}`),

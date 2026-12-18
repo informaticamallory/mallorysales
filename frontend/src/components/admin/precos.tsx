@@ -40,7 +40,7 @@ export function AbaPrecos() {
   const { data, isLoading, error } = useQuery({ queryKey: ["admin-tabelas"], queryFn: adminApi.tabelas });
   const [selecionada, setSelecionada] = useState<number | null>(null);
   const [formTabela, setFormTabela] = useState<FormTabela | null>(null);
-  const [importando, setImportando] = useState<"precos" | "clientes" | null>(null);
+  const [importando, setImportando] = useState<"precos" | null>(null);
   const [consultando, setConsultando] = useState(false);
   const [buscaTabela, setBuscaTabela] = useState("");
   const historico = useHistorico();
@@ -75,8 +75,6 @@ export function AbaPrecos() {
             <i className="ri-search-line" /> Consultar preço</button>
           <button type="button" onClick={() => setImportando("precos")} className="flex min-h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium hover:bg-slate-50">
             <i className="ri-file-excel-2-line" /> Importar preços</button>
-          <button type="button" onClick={() => setImportando("clientes")} className="flex min-h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium hover:bg-slate-50">
-            <i className="ri-file-excel-2-line" /> Importar cliente × tabelas</button>
           <BotaoNovo onClick={() => { salvarTabela.reset(); setFormTabela({ codigo: "", tipo_sap: "", nome: "", vigencia_inicio: "", vigencia_fim: "", ativa: true }); }}>Nova tabela</BotaoNovo>
         </div>} />
       {error && <ErroLinha mensagem={(error as Error).message} />}
@@ -145,7 +143,7 @@ export function AbaPrecos() {
           </div>
         </Modal>
       )}
-      {importando === "precos" && (
+      {importando && (
         <ImportarPlanilha titulo="Importar preços (SAP ZBTA)" subtitulo="Exportação do portal: tabela A924/A925, cliente, material, válido de/até, montante" onClose={() => setImportando(null)}
           importar={adminApi.importarPrecos} invalidar={["admin-tabelas", "admin-itens"]} rotuloNome="Material"
           coluna={{ titulo: "Tabela · preço · vigência", valor: (l) => <><div className="font-medium">{l.tabela ?? "—"}</div><div>{l.preco != null ? fmtMoney(l.preco) : "—"}</div><div className="text-muted-foreground">{l.vigencia ?? ""}</div></> }}
@@ -154,16 +152,6 @@ export function AbaPrecos() {
             <p className="mt-1">Cada chave vira uma tabela (código de referência = chave); chave nova cria a tabela. Cada linha é o preço do material com vigência.
               Preço que começa depois encerra o anterior no dia anterior, como no SAP; preço já em vigor não muda de valor. Material que não está em Produtos dá erro.
               O desconto máximo não vem da planilha: produto novo na tabela entra com 0%.</p>
-          </>} />
-      )}
-      {importando === "clientes" && (
-        <ImportarPlanilha titulo="Importar cliente × tabelas" subtitulo="Planilha COD CLIENTE e TABELA (ex.: A9250001088276, A924PL-MPLACE)" onClose={() => setImportando(null)}
-          importar={adminApi.importarClienteTabelas} invalidar={["admin-tabelas"]} rotuloNome="Cliente"
-          coluna={{ titulo: "Ordem de busca", valor: (l) => <span className="whitespace-normal">{l.tabela ?? "—"}</span> }}
-          ajuda={<>
-            <p><b>Colunas:</b> COD CLIENTE e TABELA (A925 + código do cliente ou A924 + hierarquia). Uma linha por tabela do cliente.</p>
-            <p className="mt-1">A ordem de busca fica: A925 (cliente) → hierarquia PL → hierarquia GS → demais. A primeira vira a tabela do cadastro do cliente.
-              Uma tabela que ainda não existe é criada sem preços.</p>
           </>} />
       )}
       {consultando && <ConsultaPreco onClose={() => setConsultando(false)} />}

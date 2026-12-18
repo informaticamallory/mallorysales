@@ -114,8 +114,6 @@ rota('(?:PUT|PATCH)', '/api/admin/tabelas-preco/(?<id>\\d+)', async ({ usuario, 
   [200, await admin.salvarTabelaPreco(usuario, params.id, body)], { comBody: true });
 rota('POST', '/api/admin/precos/importar', async ({ usuario, body, url }) =>
   [200, await importacaoPrecos.importarPrecos(usuario, body, url.searchParams.get('modo') === 'aplicar' ? 'aplicar' : 'previa')], { comBody: true });
-rota('POST', '/api/admin/clientes-tabelas/importar', async ({ usuario, body, url }) =>
-  [200, await importacaoPrecos.importarClienteTabelas(usuario, body, url.searchParams.get('modo') === 'aplicar' ? 'aplicar' : 'previa')], { comBody: true });
 rota('POST', '/api/admin/clientes/importar', async ({ usuario, body, url }) =>
   [200, await importarClientes(usuario, body, url.searchParams.get('modo') === 'aplicar' ? 'aplicar' : 'previa')], { comBody: true });
 rota('GET', '/api/admin/clientes/(?<id>\\d+)/tabelas-preco', async ({ usuario, params }) => [200, await importacaoPrecos.tabelasDoClienteAdmin(usuario, params.id)]);

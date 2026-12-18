@@ -5,7 +5,8 @@
 // - Grupo: coluna "Região" (NORTE, NORDESTE...); grupo que não existe é criado sem representante e sem tabela.
 // - Representante: coluna "Eqp. Vendas" = código SAP do representante no CRM. Código que não existe: cliente sem representante.
 // - Ordem de busca do preço (hierarquia do SAP): A925 (o próprio cliente) → Plataforma (PL) → Grp Sup. (GS) → Area Dist.;
-//   só entram as tabelas que já existem (importe os preços antes). A primeira vira a tabela do cadastro.
+//   PL, GS e área ficam guardados no cliente (migração 021); entram na busca as tabelas que já existem, e as que
+//   vierem depois na importação de preços ligam o cliente sozinhas. A primeira vira a tabela do cadastro.
 // - IMPORTAR_EMAILS_CLIENTES=nao (só no .env local/homologação) importa sem os e-mails, para nenhum teste chegar a cliente real.
 // Primeiro a prévia (nada é gravado); depois "aplicar" grava as linhas sem erro, numa transação.
 import { getPool } from '../db/pool.js';
@@ -31,6 +32,7 @@ const CAMPOS = {
   cep: 'CEP', rua: 'rua', numero: 'número', complemento: 'complemento', bairro: 'bairro', cidade: 'cidade', uf: 'UF',
   telefone: 'telefone', email: 'e-mail', condicao_pagamento: 'condição de pagamento', forma_pagamento: 'forma de pagamento',
   data_cadastro: 'data de cadastro', representante_sap: 'cód. representante', vendedor_id: 'representante', grupo_id: 'grupo',
+  sap_plataforma: 'plataforma (PL)', sap_grp_sup: 'grupo superior (GS)', sap_area_dist: 'área de distribuição',
 };
 
 async function analisar(conn, body) {
@@ -99,10 +101,12 @@ async function analisar(conn, body) {
     };
 
     // Ordem de busca do preço: A925 (cliente) → PL → GS → área
-    const chaves = [codigo, col(l, 'PLATAFORMA'), col(l, 'GRPSUP'), col(l, 'AREADIST')].map(codigoTabela).filter(Boolean);
+    const [pl, gs, area] = [col(l, 'PLATAFORMA'), col(l, 'GRPSUP'), col(l, 'AREADIST')].map((v) => codigoTabela(v).slice(0, 40) || null);
+    novo.sap_plataforma = pl; novo.sap_grp_sup = gs; novo.sap_area_dist = area;
+    const chaves = [codigo, pl, gs, area].filter(Boolean);
     const busca = [...new Set(chaves)].map((c) => ({ c, t: tabelaPorCodigo.get(c) }));
     const semPreco = busca.filter((b) => !b.t && b.c !== codigo).map((b) => b.c);
-    if (semPreco.length) avisos.push(`Sem tabela de preço ainda: ${semPreco.join(', ')} (importe os preços e depois os clientes de novo).`);
+    if (semPreco.length) avisos.push(`Sem tabela de preço ainda: ${semPreco.join(', ')} (o cliente é ligado sozinho quando esses preços forem importados).`);
     const ids = busca.filter((b) => b.t).map((b) => b.t.id);
     const ordem = busca.filter((b) => b.t).map((b) => b.c).join(' → ') || '—';
 

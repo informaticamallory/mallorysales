@@ -6,8 +6,7 @@
 //    - cada linha é o preço do material com vigência (de/até). Preço com mesma data de início é atualizado; preço que
 //      começa depois encerra o anterior no dia anterior (como o SAP). Preço já em vigor não muda de valor.
 //    - o desconto máximo não vem da planilha: produto novo na tabela entra com 0%.
-// 2) Cliente × tabelas (COD CLIENTE, TABELA = A925 + código ou A924 + hierarquia): monta a ordem de busca do cliente:
-//    A925 (cliente) → PL → GS → demais; a primeira vira a tabela do cadastro do cliente.
+// A ordem de busca de cada cliente (cliente → PL → GS → área) vem da importação de clientes (importacaoClientesService).
 // Primeiro a prévia (nada é gravado); depois "aplicar" grava as linhas sem erro, numa transação.
 import { getPool } from '../db/pool.js';
 import { badRequest, HttpError } from '../utils/http.js';
@@ -26,8 +25,6 @@ const reais = (n) => Number(n).toLocaleString('pt-BR', { style: 'currency', curr
 
 // Código da tabela (chave do SAP): numérico sem zeros à esquerda (0000003116 = 3116), texto em maiúsculas.
 export const codigoTabela = (v) => { const s = texto(v); return /^\d+$/.test(s) ? String(Number(s)) : s.toUpperCase(); };
-// Ordem de busca: A925 (cliente) → hierarquia PL → hierarquia GS → demais.
-const rank = (tipo, codigo) => (tipo === 'A925' ? 0 : codigo.startsWith('PL-') ? 1 : codigo.startsWith('GS-') ? 2 : 3);
 
 function diaAnterior(d) {
   const dt = new Date(`${d}T00:00:00Z`);
@@ -205,6 +202,8 @@ async function analisarPrecos(conn, body) {
   for (const x of linhas) if (x.erros.length) x.acao = 'ERRO';
 
   const avisos = novas.size ? [`${novas.size} tabela(s) nova(s) serão criadas: ${[...novas.keys()].slice(0, 15).join(', ')}${novas.size > 15 ? '...' : ''}.`] : [];
+  const ligar = await clientesDaHierarquia(conn, [...novas.keys()]);
+  if (ligar.length) avisos.push(`${ligar.length} cliente(s) serão ligados às tabelas novas, na ordem cliente → PL → GS → área.`);
   return { linhas, novas, tabelaPorCodigo, avisos };
 }
 
@@ -288,111 +287,47 @@ export async function importarPrecos(usuario, body = {}, modo = 'previa') {
         porTabela.set(id, r);
       }
       for (const [id, r] of porTabela) await registrarEvento(conn, usuario, 'tabela_preco', id, 'IMPORTADO', null, { ...r, arquivo: texto(body.nome_arquivo) });
+      // Clientes cuja hierarquia (cliente, PL, GS, área) aponta para uma tabela criada agora: refaz a ordem de busca.
+      await religarClientes(conn, [...novas.keys()].filter((c) => tabelaPorCodigo.has(c)));
       await conn.commit();
     } catch (e) {
       await conn.rollback();
       throw e;
     }
-    return { modo: 'aplicar', resumo, linhas: vista.linhas, avisos: [...avisos, ...vista.avisos] };
+    return { modo: 'aplicar', resumo, linhas: vista.linhas, avisos: [...avisos.map((a) => a.replace(' serão criadas', ' foram criadas').replace(' serão ligados', ' foram ligados')), ...vista.avisos] };
   } finally {
     conn.release();
   }
 }
 
-// ── 2) Cliente × tabelas (ordem de busca) ─────────────────────────────────
+// ── Ligação cliente × tabelas pela hierarquia guardada no cliente (migração 021) ─────────
 
-async function analisarClienteTabelas(conn, body) {
-  const { idx, dados } = lerMatriz(body, ['CODCLIENTE', 'TABELA'], '"COD CLIENTE" e "TABELA"');
-  const col = (l, nome) => texto(l[idx[nome]]);
-  const [clientes] = await conn.query('SELECT id, codigo_sap, razao_social, tabela_preco_id, tabela_pelo_grupo FROM clientes WHERE codigo_sap IS NOT NULL');
-  const clientePorCodigo = new Map(clientes.map((c) => [codigoTabela(c.codigo_sap), c]));
-  const [tabelas] = await conn.query('SELECT id, codigo_sap, tipo_sap FROM tabelas_preco WHERE codigo_sap IS NOT NULL');
-  const tabelaPorCodigo = new Map(tabelas.map((t) => [codigoTabela(t.codigo_sap), t]));
-  const [atuais] = await conn.query('SELECT cliente_id, tabela_preco_id FROM cliente_tabelas_preco ORDER BY cliente_id, ordem');
-  const listaAtual = new Map();
-  for (const a of atuais) listaAtual.set(a.cliente_id, [...(listaAtual.get(a.cliente_id) ?? []), a.tabela_preco_id]);
-
-  const porCliente = new Map();
-  const erros = [];
-  for (const { linha, l } of dados) {
-    const cod = codigoTabela(col(l, 'CODCLIENTE'));
-    const bruto = col(l, 'TABELA').toUpperCase().replace(/\s/g, '');
-    const m = bruto.match(/^(A92[45])(.+)$/);
-    const e = [];
-    if (!cod) e.push('COD CLIENTE vazio.');
-    const cliente = cod ? clientePorCodigo.get(cod) : null;
-    if (cod && !cliente) e.push(`Cliente ${cod} não encontrado (código SAP do cliente).`);
-    if (!m) e.push(`TABELA "${col(l, 'TABELA')}" deve começar com A925 (cliente) ou A924 (hierarquia).`);
-    const tipo = m?.[1];
-    const codigo = m ? codigoTabela(m[2]) : '';
-    if (e.length) { erros.push({ linha, cod, nome: cliente?.razao_social ?? '', e }); continue; }
-    const g = porCliente.get(cliente.id) ?? { linha, cliente, entradas: [] };
-    if (!g.entradas.some((x) => x.codigo === codigo)) g.entradas.push({ tipo, codigo, linha });
-    porCliente.set(cliente.id, g);
-  }
-
-  const novas = new Map();
-  const resultado = erros.map((x) => ({ linha: x.linha, codigo: x.cod, nome: x.nome, acao: 'ERRO', mudancas: [], erros: x.e, avisos: [] }));
-  for (const g of porCliente.values()) {
-    g.entradas.sort((a, b) => rank(a.tipo, a.codigo) - rank(b.tipo, b.codigo) || a.linha - b.linha);
-    const avisos = [];
-    const errosG = [];
-    for (const en of g.entradas) {
-      const t = tabelaPorCodigo.get(en.codigo);
-      if (t?.tipo_sap && t.tipo_sap !== en.tipo) errosG.push(`A tabela ${en.codigo} está cadastrada como ${t.tipo_sap}, não ${en.tipo}.`);
-      if (!t) { novas.set(en.codigo, en.tipo); avisos.push(`Tabela ${en.codigo} ainda não existe: será criada sem preços (importe os preços).`); }
-    }
-    if (g.cliente.tabela_pelo_grupo) avisos.push('A tabela vinha do grupo do cliente: passa a valer esta lista.');
-    const ordem = g.entradas.map((en) => `${en.tipo} ${en.codigo}`).join(' → ');
-    const atualIds = listaAtual.get(g.cliente.id) ?? [];
-    const novosIds = g.entradas.map((en) => tabelaPorCodigo.get(en.codigo)?.id ?? null);
-    const igual = atualIds.length === novosIds.length && atualIds.every((id, i) => id === novosIds[i]);
-    resultado.push({
-      linha: g.linha, codigo: g.cliente.codigo_sap, nome: g.cliente.razao_social,
-      acao: errosG.length ? 'ERRO' : igual ? 'SEM_MUDANCA' : atualIds.length ? 'ATUALIZAR' : 'CRIAR',
-      mudancas: igual ? [] : [`ordem: ${ordem}`], erros: errosG, avisos, cliente: g.cliente, entradas: g.entradas, ordem,
-    });
-  }
-  resultado.sort((a, b) => a.linha - b.linha);
-  return { resultado, novas, tabelaPorCodigo };
+// Clientes cujo código, PL, GS ou área é um dos códigos de tabela informados.
+async function clientesDaHierarquia(conn, codigos) {
+  if (!codigos.length) return [];
+  const [rows] = await conn.query(
+    `SELECT id, codigo_sap, sap_plataforma, sap_grp_sup, sap_area_dist FROM clientes
+      WHERE codigo_sap IN (?) OR sap_plataforma IN (?) OR sap_grp_sup IN (?) OR sap_area_dist IN (?)`, [codigos, codigos, codigos, codigos]);
+  return rows;
 }
 
-const publicoCliente = (x) => ({ linha: x.linha, codigo: x.codigo, nome: x.nome, acao: x.acao, mudancas: x.mudancas, erros: x.erros, avisos: x.avisos, tabela: x.ordem ?? '—' });
-
-export async function importarClienteTabelas(usuario, body = {}, modo = 'previa') {
-  exigirAdmin(usuario);
-  const conn = await getPool().getConnection();
-  try {
-    const { resultado, novas, tabelaPorCodigo } = await analisarClienteTabelas(conn, body);
-    const resumo = resumir(resultado);
-    const vista = linhasPublicas(resultado, publicoCliente);
-    if (modo !== 'aplicar') return { modo: 'previa', resumo, linhas: vista.linhas, avisos: vista.avisos };
-    await conn.beginTransaction();
-    try {
-      for (const [codigo, tipo] of novas) {
-        if (!resultado.some((x) => (x.acao === 'CRIAR' || x.acao === 'ATUALIZAR') && x.entradas.some((e) => e.codigo === codigo))) continue;
-        const [r] = await conn.query('INSERT INTO tabelas_preco (codigo_sap, tipo_sap, nome, vigencia_inicio, ativa) VALUES (?, ?, ?, ?, 1)', [codigo, tipo, codigo, hojeOperacao()]);
-        tabelaPorCodigo.set(codigo, { id: r.insertId });
-        await registrarEvento(conn, usuario, 'tabela_preco', r.insertId, 'IMPORTADO', null, { codigo_sap: codigo, tipo_sap: tipo, arquivo: texto(body.nome_arquivo) });
-      }
-      for (const x of resultado) {
-        if (x.acao !== 'CRIAR' && x.acao !== 'ATUALIZAR') continue;
-        const ids = x.entradas.map((e) => tabelaPorCodigo.get(e.codigo).id);
-        await conn.query('DELETE FROM cliente_tabelas_preco WHERE cliente_id = ?', [x.cliente.id]);
-        await conn.query('INSERT INTO cliente_tabelas_preco (cliente_id, tabela_preco_id, ordem) VALUES ?', [ids.map((id, i) => [x.cliente.id, id, i + 1])]);
-        await conn.query('UPDATE clientes SET tabela_preco_id = ?, tabela_pelo_grupo = 0 WHERE id = ?', [ids[0], x.cliente.id]);
-        await registrarEvento(conn, usuario, 'cliente_cadastro', x.cliente.id, 'IMPORTADO',
-          { tabela_preco_id: x.cliente.tabela_preco_id ?? null }, { tabelas_busca: x.ordem, arquivo: texto(body.nome_arquivo) });
-      }
-      await conn.commit();
-    } catch (e) {
-      await conn.rollback();
-      throw e;
-    }
-    return { modo: 'aplicar', resumo, linhas: vista.linhas, avisos: vista.avisos };
-  } finally {
-    conn.release();
+// Refaz a ordem de busca (cliente → PL → GS → área, só tabelas que existem) desses clientes; a primeira vira a do cadastro.
+export async function religarClientes(conn, codigos) {
+  const clientes = await clientesDaHierarquia(conn, codigos);
+  if (!clientes.length) return 0;
+  const [tabelas] = await conn.query('SELECT id, codigo_sap FROM tabelas_preco WHERE codigo_sap IS NOT NULL');
+  const porCodigo = new Map(tabelas.map((t) => [codigoTabela(t.codigo_sap), t.id]));
+  const ligacoes = clientes.map((c) => ({
+    id: c.id,
+    ids: [...new Set([codigoTabela(c.codigo_sap), c.sap_plataforma, c.sap_grp_sup, c.sap_area_dist].filter(Boolean))].map((k) => porCodigo.get(k)).filter(Boolean),
+  })).filter((c) => c.ids.length);
+  for (let i = 0; i < ligacoes.length; i += 500) {
+    const lote = ligacoes.slice(i, i + 500);
+    await conn.query('DELETE FROM cliente_tabelas_preco WHERE cliente_id IN (?)', [lote.map((c) => c.id)]);
+    await conn.query('INSERT INTO cliente_tabelas_preco (cliente_id, tabela_preco_id, ordem) VALUES ?', [lote.flatMap((c) => c.ids.map((id, j) => [c.id, id, j + 1]))]);
   }
+  for (const c of ligacoes) await conn.query('UPDATE clientes SET tabela_preco_id = ?, tabela_pelo_grupo = 0 WHERE id = ?', [c.ids[0], c.id]);
+  return ligacoes.length;
 }
 
 // Ordem de busca de um cliente (para o cadastro e a consulta).
