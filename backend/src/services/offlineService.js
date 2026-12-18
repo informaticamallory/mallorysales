@@ -12,7 +12,7 @@ import { getPool } from '../db/pool.js';
 import { badRequest, HttpError } from '../utils/http.js';
 import { clienteDaCarteira, filtroCarteiraClientes } from './acesso.js';
 import {
-  listasComerciais, produtosDaTabela, rotuloVendedor, tabelaDoCliente, TIPOS_FRETE, vendedorDoPedido,
+  listasComerciais, produtosDaTabela, rotuloVendedor, tabelaDoCliente, TIPOS_FRETE, vendedorDoPedido, tabelasDeBusca,
 } from './comercialService.js';
 import { buscarPorChave, CHAVE_RE, criarPedido, montarDocumento, respostaRepetida } from './pedidoService.js';
 
@@ -39,7 +39,8 @@ function verificadorDeCadastro(conn, usuario) {
     return mapa.get(chave);
   };
   return {
-    produtos: (tabelaId) => memo(produtos, Number(tabelaId), () => produtosDaTabela(conn, tabelaId)),
+    // tabelas: id ou lista em ordem de busca (a chave da memória é a lista).
+    produtos: (tabelas) => memo(produtos, [].concat(tabelas).join(','), () => produtosDaTabela(conn, tabelas)),
     async verificar(cliente) {
       const problemas = [];
       const categorias = [];
@@ -57,7 +58,8 @@ function verificadorDeCadastro(conn, usuario) {
         problemas.push(pt);
         categorias.push(!cliente.tabela_preco_id ? 'SEM_TABELA' : tabela ? 'TABELA_INATIVA' : 'TABELA_INEXISTENTE');
       } else {
-        itens = await this.produtos(tabela.id);
+        const busca = await tabelasDeBusca(conn, cliente);
+        itens = await this.produtos(busca.length ? busca : tabela.id);
         if (itens.length === 0) { problemas.push(`A tabela "${tabela.nome}" não tem produtos ativos com preço.`); categorias.push('TABELA_SEM_PRODUTOS'); }
       }
       return { problemas, categorias, vendedor: pv ? null : vendedor, tabela: pt ? null : tabela, produtos: itens };

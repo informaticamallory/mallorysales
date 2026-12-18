@@ -23,6 +23,8 @@ import * as sapCadastros from './services/sapCadastrosService.js';
 import * as usuarios from './services/usuarioService.js';
 import * as importacaoUsuarios from './services/importacaoUsuariosService.js';
 import * as importacaoProdutos from './services/importacaoProdutosService.js';
+import * as importacaoPrecos from './services/importacaoPrecosService.js';
+import { importarClientes } from './services/importacaoClientesService.js';
 import * as produtoImagem from './services/produtoImagemService.js';
 import { arvoreEquipe, clientesDoRepresentante } from './services/equipeService.js';
 import * as perfisAcesso from './services/perfilAcessoService.js';
@@ -89,7 +91,7 @@ rota('POST', '/api/users/importar', async ({ usuario, body, url }) => {
 }, { comBody: true });
 
 // ── Etapa 1: cadastros exclusivos do Admin (exigirAdmin em cada serviço) ──
-const ENTIDADES_TRILHA = 'perfil_acesso|area|usuario|produto|tabela_preco|preco|ncm|ipi|cbs_ibs|icms|grupo_cliente|polo_grupo|cliente_cadastro|notificacao_destinatarios';
+const ENTIDADES_TRILHA = 'perfil_acesso|area|usuario|produto|tabela_preco|preco|ncm|ipi|cbs_ibs|icms|preco_vigencia|grupo_cliente|polo_grupo|cliente_cadastro|notificacao_destinatarios';
 rota('GET', `/api/admin/historico/(?<entidade>${ENTIDADES_TRILHA})/(?<id>[0-9]{1,20}|ADM_VENDAS|FINANCEIRO)`, async ({ usuario, params }) =>
   [200, await admin.historicoCadastro(usuario, params.entidade, params.id)]);
 // Importação da planilha de cadastro de produtos: ?modo=previa (não grava) | aplicar.
@@ -110,6 +112,16 @@ rota('GET', '/api/admin/tabelas-preco', async ({ usuario }) => [200, await admin
 rota('POST', '/api/admin/tabelas-preco', async ({ usuario, body }) => [201, await admin.salvarTabelaPreco(usuario, null, body)], { comBody: true });
 rota('(?:PUT|PATCH)', '/api/admin/tabelas-preco/(?<id>\\d+)', async ({ usuario, params, body }) =>
   [200, await admin.salvarTabelaPreco(usuario, params.id, body)], { comBody: true });
+rota('POST', '/api/admin/precos/importar', async ({ usuario, body, url }) =>
+  [200, await importacaoPrecos.importarPrecos(usuario, body, url.searchParams.get('modo') === 'aplicar' ? 'aplicar' : 'previa')], { comBody: true });
+rota('POST', '/api/admin/clientes-tabelas/importar', async ({ usuario, body, url }) =>
+  [200, await importacaoPrecos.importarClienteTabelas(usuario, body, url.searchParams.get('modo') === 'aplicar' ? 'aplicar' : 'previa')], { comBody: true });
+rota('POST', '/api/admin/clientes/importar', async ({ usuario, body, url }) =>
+  [200, await importarClientes(usuario, body, url.searchParams.get('modo') === 'aplicar' ? 'aplicar' : 'previa')], { comBody: true });
+rota('GET', '/api/admin/clientes/(?<id>\\d+)/tabelas-preco', async ({ usuario, params }) => [200, await importacaoPrecos.tabelasDoClienteAdmin(usuario, params.id)]);
+rota('GET', '/api/admin/precos/consulta', async ({ usuario, url }) => [200, await admin.consultarPreco(usuario, url.searchParams)]);
+rota('(?:PUT|PATCH)', '/api/admin/preco-vigencias/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await admin.alterarPrecoVigencia(usuario, params.id, body)], { comBody: true });
+rota('DELETE', '/api/admin/preco-vigencias/(?<id>\\d+)', async ({ usuario, params }) => [200, await admin.excluirPrecoVigencia(usuario, params.id)]);
 rota('GET', '/api/admin/tabelas-preco/(?<id>\\d+)/itens', async ({ usuario, params }) => [200, await admin.listarItensTabela(usuario, params.id)]);
 rota('PUT', '/api/admin/tabelas-preco/(?<id>\\d+)/itens', async ({ usuario, params, body }) =>
   [200, await admin.salvarItemTabela(usuario, params.id, body)], { comBody: true });
@@ -139,7 +151,7 @@ rota('(?:PUT|PATCH)', '/api/admin/config-repetir', async ({ usuario, body }) => 
 // ── Dados comerciais ──────────────────────────────────────────────────────
 rota('GET', '/api/comercial/listas', async () => [200, await listasComerciais()]);
 rota('GET', '/api/comercial/opcoes-pedido', async ({ usuario, url }) =>
-  [200, await opcoesDoPedido(usuario, url.searchParams.get('cliente_id'))]);
+  [200, await opcoesDoPedido(usuario, url.searchParams.get('cliente_id'), url.searchParams.get('data'))]);
 
 // ── CRM: carteira, ficha, interações e agenda ──────────────────────────────
 rota('GET', '/api/crm/listas', async ({ usuario, url }) => [200, await crm.listasCrm(usuario, { todos: url.searchParams.get('todos') === '1' })]);
@@ -323,6 +335,7 @@ rota('POST', '/api/sap/cadastros/cargas/(?<id>\\d+)/reprocessar', async ({ usuar
 
 // ── Cadastros (clientes, contatos, negocios, produtos) ────────────────────
 const TABELAS = Object.keys(cadastros.TABELAS).join('|');
+rota('GET', '/api/clientes/pesquisa', async ({ usuario, url }) => [200, await cadastros.pesquisarClientes(usuario, url.searchParams)]);
 rota('GET', `/api/(?<tabela>${TABELAS})`, async ({ usuario, params, url }) =>
   [200, { [params.tabela]: await cadastros.listar(params.tabela, usuario, url.searchParams) }]);
 rota('POST', `/api/(?<tabela>${TABELAS})`, async ({ usuario, params, body }) =>

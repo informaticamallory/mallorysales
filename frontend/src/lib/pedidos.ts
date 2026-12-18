@@ -114,7 +114,11 @@ export type EmailDocumento = {
 };
 
 export type FiltrosCarteira = { de?: string; ate?: string; status?: string; tipo?: "" | "pedido" | "orcamento"; cliente_id?: string; grupo_id?: string; vendedor_id?: string; busca?: string };
-export type OpcoesFiltro = { representantes: { id: number; nome: string; codigo: string | null }[]; grupos: { id: number; nome: string }[]; pode_filtrar_representante: boolean };
+export type OpcoesFiltro = {
+  representantes: { id: number; nome: string; codigo: string | null }[]; grupos: { id: number; nome: string }[]; pode_filtrar_representante: boolean;
+  // filtro "Cliente" da carteira de pedidos: só os clientes que têm pedido
+  clientes: { id: number; razao_social: string | null; nome: string | null; nome_fantasia: string | null; grupo_id: number | null }[];
+};
 
 export type Anexo = { id: number; cliente_id: number; pedido_id: number | null; numero_pedido: string | null; nome: string; tipo_mime: string; tamanho: number; criado_em: string; usuario_nome: string | null };
 

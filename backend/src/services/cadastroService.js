@@ -130,6 +130,47 @@ export async function listar(tabela, usuario, searchParams) {
   return normalizarLinhas(rows);
 }
 
+// Busca de clientes no servidor (tela Clientes e campo de cliente do pedido): a carteira tem milhares de clientes,
+// então a tela pede só os que batem com o texto digitado, com o total e os contadores da situação do cadastro.
+// Parâmetros: q (texto), grupo (id ou "sem"), situacao, ativos=1, limite (padrão 100, máx. 500), offset (paginação).
+export async function pesquisarClientes(usuario, searchParams) {
+  const config = TABELAS.clientes;
+  const base = where(config, usuario); // só a carteira do usuário
+  const cond = [];
+  const params = [];
+  const grupo = searchParams.get('grupo');
+  if (grupo === 'sem') cond.push('grupo_id IS NULL');
+  else if (grupo && /^\d+$/.test(grupo)) { cond.push('grupo_id = ?'); params.push(Number(grupo)); }
+  const situacao = searchParams.get('situacao');
+  if (situacao) { cond.push('cadastro_situacao = ?'); params.push(situacao); }
+  if (searchParams.get('ativos') === '1') cond.push('ativo = 1');
+  const q = String(searchParams.get('q') ?? '').trim().slice(0, 100);
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const campos = ['razao_social', 'nome', 'nome_fantasia', 'codigo_sap', 'cnpj', 'documento', 'inscricao_estadual', 'cidade', 'email'];
+    const partes = campos.map((c) => `${c} LIKE ?`);
+    const valores = campos.map(() => like);
+    const digitos = q.replace(/\D/g, '');
+    if (digitos.length >= 3) { partes.push("REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', '') LIKE ?"); valores.push(`%${digitos}%`); }
+    partes.push('grupo_id IN (SELECT id FROM grupos_clientes WHERE nome LIKE ?)'); valores.push(like);
+    cond.push(`(${partes.join(' OR ')})`);
+    params.push(...valores);
+  }
+  const todas = [base.sql.replace(/^ WHERE /, ''), ...cond].filter(Boolean);
+  const sql = todas.length ? ` WHERE ${todas.join(' AND ')}` : '';
+  const todosParams = [...base.params, ...params];
+  const limite = Math.min(Math.max(Number(searchParams.get('limite')) || 100, 1), 500);
+  const offset = Math.max(Math.floor(Number(searchParams.get('offset')) || 0), 0);
+  const pool = getPool();
+  const [rows] = await pool.query(`SELECT * FROM clientes${sql} ORDER BY razao_social, id LIMIT ? OFFSET ?`, [...todosParams, limite, offset]);
+  const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM clientes${sql}`, todosParams);
+  const [porSituacao] = await pool.query(
+    `SELECT cadastro_situacao AS situacao, COUNT(*) AS n FROM clientes${base.sql} GROUP BY cadastro_situacao`, base.params);
+  const contadores = Object.fromEntries(porSituacao.filter((r) => r.situacao).map((r) => [r.situacao, Number(r.n)]));
+  const totalCarteira = porSituacao.reduce((s, r) => s + Number(r.n), 0);
+  return { clientes: normalizarLinhas(rows), total: Number(total), total_carteira: totalCarteira, contadores };
+}
+
 export async function validarVinculos(tabela, config, usuario, row) {
   if (config.clienteVinculado && row.cliente_id != null) {
     await clienteDaCarteira(getPool(), usuario, row.cliente_id);

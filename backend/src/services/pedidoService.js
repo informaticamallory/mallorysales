@@ -14,7 +14,7 @@ import { ROTULO_STATUS } from './anexoService.js';
 import { badRequest, conflict, forbidden, HttpError, notFound } from '../utils/http.js';
 import { clienteDaCarteira, exigirAprovador, filtroCarteiraClientes, filtroCarteiraPedidos, idsCarteira, noEscopo, pedidoDaCarteira } from './acesso.js';
 import {
-  listasComerciais, produtosDaTabela, rotuloVendedor, tabelaDoCliente, TIPOS_FRETE, vendedorDoPedido,
+  listasComerciais, produtosDaTabela, rotuloVendedor, tabelaDoCliente, TIPOS_FRETE, vendedorDoPedido, tabelasDeBusca, dataDoPreco,
 } from './comercialService.js';
 import { avaliarRegras, hashComercial } from './regrasService.js';
 import { configRepetir } from './condicaoService.js';
@@ -172,9 +172,15 @@ export async function filtrosPedidos(usuario) {
   const [grupos] = await pool.query(
     `SELECT DISTINCT g.id, g.nome FROM grupos_clientes g JOIN clientes c ON c.grupo_id = g.id
       ${escopo.sql ? `WHERE ${escopo.sql}` : ''} ORDER BY g.nome`, escopo.params);
+  // Filtro "Cliente": só os clientes que têm pedido (a carteira pode ter milhares de clientes).
+  const [clientes] = await pool.query(
+    `SELECT c.id, c.razao_social, c.nome, c.nome_fantasia, c.grupo_id FROM clientes c
+      WHERE EXISTS (SELECT 1 FROM pedidos p WHERE p.cliente_id = c.id) ${escopo.sql ? `AND ${escopo.sql}` : ''}
+      ORDER BY c.razao_social`, escopo.params);
   return {
     representantes,
     grupos,
+    clientes,
     pode_filtrar_representante: pode(usuario, 'filtrar_representante'),
   };
 }
@@ -260,9 +266,10 @@ function emailsSugeridos(cliente) {
 
 // Itens validados contra a tabela vigente do cliente. Preço abaixo do mínimo NÃO é erro aqui:
 // vira a regra DESCONTO_ACIMA_MAXIMO (aprovação do gerente), avaliada em regrasService.
-async function montarItens(conn, tabelaId, itensEntrada) {
+// tabelas: id ou lista em ordem de busca; dataPreco escolhe o preço com vigência (data de faturamento).
+async function montarItens(conn, tabelas, itensEntrada, dataPreco) {
   if (!Array.isArray(itensEntrada)) throw badRequest('Informe os itens do pedido.');
-  const catalogo = new Map((await produtosDaTabela(conn, tabelaId)).map((p) => [Number(p.id), p]));
+  const catalogo = new Map((await produtosDaTabela(conn, tabelas, undefined, dataPreco)).map((p) => [Number(p.id), p]));
   const vistos = new Set();
   const itens = [];
 
@@ -376,7 +383,8 @@ async function validarCabecalho(conn, usuario, body, cliente, { exigirNumero }) 
 // Monta e avalia sem gravar (usado na tela enquanto o representante edita e antes de gravar).
 async function montarDocumento(conn, usuario, body, cliente, opcoes) {
   const { cabecalho, tabela } = await validarCabecalho(conn, usuario, body, cliente, opcoes);
-  const itens = await montarItens(conn, cabecalho.tabela_preco_id, body.itens);
+  const busca = await tabelasDeBusca(conn, cliente);
+  const itens = await montarItens(conn, busca.length ? busca : cabecalho.tabela_preco_id, body.itens, dataDoPreco(cabecalho.data_faturamento));
   const total = round2(itens.reduce((s, i) => s + i.valor_total, 0));
   const avaliacao = await avaliarRegras(conn, { cliente, tabela, itens, total });
   return { cabecalho, itens, total, avaliacao, hash: hashComercial(cabecalho, itens) };
@@ -601,7 +609,8 @@ export async function avaliarPedidoGravado(conn, pedido) {
   const [[cliente]] = await conn.query('SELECT * FROM clientes WHERE id = ?', [pedido.cliente_id]);
   const [[tabela]] = await conn.query('SELECT * FROM tabelas_preco WHERE id = ?', [pedido.tabela_preco_id]);
   const [itensRows] = await conn.query('SELECT * FROM pedido_itens WHERE pedido_id = ? ORDER BY id', [pedido.id]);
-  const catalogo = new Map((tabela ? await produtosDaTabela(conn, tabela.id) : []).map((p) => [Number(p.id), p]));
+  const busca = cliente ? await tabelasDeBusca(conn, cliente) : [];
+  const catalogo = new Map((tabela ? await produtosDaTabela(conn, busca.length ? busca : tabela.id, undefined, dataDoPreco(pedido.data_faturamento)) : []).map((p) => [Number(p.id), p]));
   const itens = itensRows.map((i) => {
     const atual = catalogo.get(Number(i.produto_id));
     return {
@@ -758,7 +767,8 @@ async function copiarParaRascunho(conn, usuario, origem, { tipo, chave }) {
     if (dias > validade) throw conflict(`Este pedido é de ${dias} dias atrás e só é possível repetir pedidos de até ${validade} dias. Lance um pedido novo.`);
   }
 
-  const catalogo = new Map((await produtosDaTabela(conn, tabela.id)).map((p) => [Number(p.id), p]));
+  const busca = await tabelasDeBusca(conn, cliente);
+  const catalogo = new Map((await produtosDaTabela(conn, busca.length ? busca : tabela.id)).map((p) => [Number(p.id), p]));
   const [itensOrigem] = await conn.query('SELECT * FROM pedido_itens WHERE pedido_id = ? ORDER BY id', [origem.id]);
   const alteracoes = [];
   const removidos = [];

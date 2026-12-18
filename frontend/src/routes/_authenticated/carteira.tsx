@@ -118,7 +118,7 @@ function ListaCarteira({ abas }: { abas: React.ReactNode }) {
             {buscaAtiva ? `Nenhum cliente encontrado para "${buscaAtiva}".` : "Nenhum cliente neste filtro."}
           </p>
         )}
-        <ul className="grid gap-3 lg:grid-cols-2">
+        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {data?.clientes.map((c) => (
             <ClienteCard key={c.id} cliente={c} />
           ))}

@@ -158,11 +158,22 @@ const VIGENCIAS = {
     rotulo: (row) => `ICMS ${row.uf_origem} → ${row.uf_destino}`,
     trava: (row) => `crm_vig_icms_${row.uf_origem}_${row.uf_destino}`,
   },
+  // Preço do produto na tabela (migração 020). Mesmas regras; o valor é "preco" (R$), não alíquota.
+  preco: {
+    tabela: 'tabela_preco_vigencias',
+    entidade: 'preco_vigencia',
+    campo: 'preco',
+    nomeValor: 'o preço',
+    chave: (row) => ({ sql: 'item_id = ?', params: [row.item_id] }),
+    rotulo: () => 'O preço deste produto nesta tabela',
+    trava: (row) => `crm_vig_preco_${row.item_id}`,
+  },
 };
 
 const formatarVigencia = (r, hoje) => ({
   ...r,
-  aliquota: Number(r.aliquota),
+  ...(r.aliquota != null ? { aliquota: Number(r.aliquota) } : {}),
+  ...(r.preco != null ? { preco: Number(r.preco) } : {}),
   situacao: r.vigencia_inicio > hoje ? 'FUTURA' : (r.vigencia_fim && r.vigencia_fim < hoje ? 'ENCERRADA' : 'VIGENTE'),
 });
 
@@ -202,9 +213,15 @@ function dadosVigencia(body, { exigirTudo = true } = {}) {
   return { aliquota, vigencia_inicio, vigencia_fim, observacao };
 }
 
-async function criarVigencia(usuario, cfg, row) {
+function dadosPreco(body, { exigirTudo = true } = {}) {
+  const { aliquota: _a, ...resto } = dadosVigencia({ ...body, aliquota: 0 }, { exigirTudo });
+  const preco = numero(body.preco, 'o preço', { min: 0.01, max: 9999999999, casas: 2, obrigatorio: exigirTudo });
+  return { preco, ...resto };
+}
+
+async function criarVigencia(usuario, cfg, row, connExterna = null) {
   if (row.vigencia_fim && row.vigencia_fim < row.vigencia_inicio) throw badRequest('O fim da vigência não pode ser anterior ao início.');
-  return withTransaction(async (conn) => {
+  const executar = async (conn) => {
     const liberar = await travarChave(conn, cfg, row);
     try {
       const chave = cfg.chave(row);
@@ -232,7 +249,8 @@ async function criarVigencia(usuario, cfg, row) {
     } finally {
       await liberar();
     }
-  });
+  };
+  return connExterna ? executar(connExterna) : withTransaction(executar);
 }
 
 async function alterarVigencia(usuario, cfg, id, body) {
@@ -243,31 +261,32 @@ async function alterarVigencia(usuario, cfg, id, body) {
     const liberar = await travarChave(conn, cfg, atual);
     try {
       const hoje = hojeOperacao();
-      const entrada = dadosVigencia(body, { exigirTudo: false });
+      const campo = cfg.campo ?? 'aliquota';
+      const entrada = (campo === 'preco' ? dadosPreco : dadosVigencia)(body, { exigirTudo: false });
       const iniciada = atual.vigencia_inicio <= hoje;
       const novo = {
-        aliquota: Number(atual.aliquota),
+        [campo]: Number(atual[campo]),
         vigencia_inicio: atual.vigencia_inicio,
         vigencia_fim: 'vigencia_fim' in body ? entrada.vigencia_fim : atual.vigencia_fim,
         observacao: 'observacao' in body ? entrada.observacao : atual.observacao,
       };
       if (iniciada) {
-        const mudouAliquota = entrada.aliquota != null && entrada.aliquota !== Number(atual.aliquota);
+        const mudouAliquota = entrada[campo] != null && entrada[campo] !== Number(atual[campo]);
         const mudouInicio = entrada.vigencia_inicio != null && entrada.vigencia_inicio !== atual.vigencia_inicio;
         if (mudouAliquota || mudouInicio) {
-          throw conflict('Esta vigência já começou: a alíquota e o início ficam preservados no histórico. Encerre-a e cadastre uma nova vigência.');
+          throw conflict(`Esta vigência já começou: ${cfg.nomeValor ?? 'a alíquota'} e o início ficam preservados no histórico. Encerre-a e cadastre uma nova vigência.`);
         }
       } else {
-        if (entrada.aliquota != null) novo.aliquota = entrada.aliquota;
+        if (entrada[campo] != null) novo[campo] = entrada[campo];
         if (entrada.vigencia_inicio != null) novo.vigencia_inicio = entrada.vigencia_inicio;
       }
       if (novo.vigencia_fim && novo.vigencia_fim < novo.vigencia_inicio) throw badRequest('O fim da vigência não pode ser anterior ao início.');
       await conferirSobreposicao(conn, cfg, { ...atual, ...novo }, { ignorarId: atual.id });
       await conn.query(
-        `UPDATE ${cfg.tabela} SET aliquota = ?, vigencia_inicio = ?, vigencia_fim = ?, observacao = ?, atualizado_por = ? WHERE id = ?`,
-        [novo.aliquota, novo.vigencia_inicio, novo.vigencia_fim, novo.observacao, usuario.id, atual.id],
+        `UPDATE ${cfg.tabela} SET ${campo} = ?, vigencia_inicio = ?, vigencia_fim = ?, observacao = ?, atualizado_por = ? WHERE id = ?`,
+        [novo[campo], novo.vigencia_inicio, novo.vigencia_fim, novo.observacao, usuario.id, atual.id],
       );
-      const antes = { aliquota: Number(atual.aliquota), vigencia_inicio: atual.vigencia_inicio, vigencia_fim: atual.vigencia_fim, observacao: atual.observacao };
+      const antes = { [campo]: Number(atual[campo]), vigencia_inicio: atual.vigencia_inicio, vigencia_fim: atual.vigencia_fim, observacao: atual.observacao };
       await registrarEvento(conn, usuario, cfg.entidade, atual.id, 'ALTERADO', antes, novo);
       const [[salvo]] = await conn.query(`SELECT * FROM ${cfg.tabela} WHERE id = ?`, [atual.id]);
       return { vigencia: formatarVigencia(salvo, hoje) };
@@ -286,7 +305,8 @@ async function excluirVigencia(usuario, cfg, id) {
       throw conflict('Só uma vigência que ainda não começou pode ser excluída. Para esta, informe o fim da vigência.');
     }
     await conn.query(`DELETE FROM ${cfg.tabela} WHERE id = ?`, [atual.id]);
-    await registrarEvento(conn, usuario, cfg.entidade, atual.id, 'EXCLUIDO', { ...atual, aliquota: Number(atual.aliquota) }, null);
+    const campo = cfg.campo ?? 'aliquota';
+    await registrarEvento(conn, usuario, cfg.entidade, atual.id, 'EXCLUIDO', { ...atual, [campo]: Number(atual[campo]) }, null);
     return { ok: true };
   });
 }
@@ -542,9 +562,11 @@ export async function salvarProduto(usuario, id, body) {
 
 // ── Preços ───────────────────────────────────────────────────────────────
 
+const TIPOS_SAP = ['A924', 'A925'];
 const tabelaSaida = (r) => ({
   id: r.id,
   codigo: r.codigo_sap,
+  tipo_sap: r.tipo_sap ?? null,
   nome: r.nome,
   vigencia_inicio: r.vigencia_inicio,
   vigencia_fim: r.vigencia_fim,
@@ -558,7 +580,8 @@ export async function listarTabelasPreco(usuario) {
   const [rows] = await getPool().query(
     `SELECT t.*,
             (SELECT COUNT(*) FROM tabela_preco_itens i WHERE i.tabela_preco_id = t.id AND i.ativo = 1) AS itens,
-            (SELECT COUNT(*) FROM clientes c WHERE c.tabela_preco_id = t.id) AS clientes
+            (SELECT COUNT(*) FROM clientes c WHERE c.tabela_preco_id = t.id
+                OR EXISTS (SELECT 1 FROM cliente_tabelas_preco ct WHERE ct.cliente_id = c.id AND ct.tabela_preco_id = t.id)) AS clientes
        FROM tabelas_preco t ORDER BY t.ativa DESC, t.nome`,
   );
   return { tabelas: rows.map(tabelaSaida) };
@@ -575,11 +598,13 @@ export async function salvarTabelaPreco(usuario, id, body) {
     }
     const novo = {
       codigo_sap: body.codigo !== undefined ? textoOuNull(body.codigo) : (atual?.codigo_sap ?? null),
+      tipo_sap: body.tipo_sap !== undefined ? (textoOuNull(body.tipo_sap)?.toUpperCase() ?? null) : (atual?.tipo_sap ?? null),
       nome: body.nome !== undefined ? texto(body.nome) : (atual?.nome ?? ''),
       vigencia_inicio: body.vigencia_inicio !== undefined ? data(body.vigencia_inicio, 'o início da vigência', { obrigatorio: false }) : (atual?.vigencia_inicio ?? null),
       vigencia_fim: body.vigencia_fim !== undefined ? data(body.vigencia_fim, 'o fim da vigência', { obrigatorio: false }) : (atual?.vigencia_fim ?? null),
       ativa: booleano(body.ativa, atual ? Boolean(atual.ativa) : true) ? 1 : 0,
     };
+    if (novo.tipo_sap && !TIPOS_SAP.includes(novo.tipo_sap)) throw badRequest('Tipo da tabela inválido (use A924 = hierarquia ou A925 = cliente).');
     if (!novo.nome) throw badRequest('Informe o nome da tabela de preço.');
     if (novo.nome.length > 120) throw badRequest('Nome da tabela com no máximo 120 caracteres.');
     if (novo.vigencia_inicio && novo.vigencia_fim && novo.vigencia_fim < novo.vigencia_inicio) throw badRequest('O fim da vigência não pode ser anterior ao início.');
@@ -596,17 +621,17 @@ export async function salvarTabelaPreco(usuario, id, body) {
     let tabelaId = atual?.id;
     if (criando) {
       const [r] = await conn.query(
-        'INSERT INTO tabelas_preco (codigo_sap, nome, vigencia_inicio, vigencia_fim, ativa) VALUES (?, ?, ?, ?, ?)',
-        [novo.codigo_sap, novo.nome, novo.vigencia_inicio, novo.vigencia_fim, novo.ativa],
+        'INSERT INTO tabelas_preco (codigo_sap, tipo_sap, nome, vigencia_inicio, vigencia_fim, ativa) VALUES (?, ?, ?, ?, ?, ?)',
+        [novo.codigo_sap, novo.tipo_sap, novo.nome, novo.vigencia_inicio, novo.vigencia_fim, novo.ativa],
       );
       tabelaId = r.insertId;
       await registrarEvento(conn, usuario, 'tabela_preco', tabelaId, 'CRIADO', null, novo);
     } else {
       await conn.query(
-        'UPDATE tabelas_preco SET codigo_sap = ?, nome = ?, vigencia_inicio = ?, vigencia_fim = ?, ativa = ? WHERE id = ?',
-        [novo.codigo_sap, novo.nome, novo.vigencia_inicio, novo.vigencia_fim, novo.ativa, tabelaId],
+        'UPDATE tabelas_preco SET codigo_sap = ?, tipo_sap = ?, nome = ?, vigencia_inicio = ?, vigencia_fim = ?, ativa = ? WHERE id = ?',
+        [novo.codigo_sap, novo.tipo_sap, novo.nome, novo.vigencia_inicio, novo.vigencia_fim, novo.ativa, tabelaId],
       );
-      const antes = { codigo_sap: atual.codigo_sap, nome: atual.nome, vigencia_inicio: atual.vigencia_inicio, vigencia_fim: atual.vigencia_fim, ativa: atual.ativa };
+      const antes = { codigo_sap: atual.codigo_sap, tipo_sap: atual.tipo_sap ?? null, nome: atual.nome, vigencia_inicio: atual.vigencia_inicio, vigencia_fim: atual.vigencia_fim, ativa: atual.ativa };
       await registrarEvento(conn, usuario, 'tabela_preco', tabelaId, 'ALTERADO', antes, novo);
     }
     const [[salva]] = await conn.query('SELECT * FROM tabelas_preco WHERE id = ?', [tabelaId]);
@@ -627,10 +652,21 @@ export async function listarItensTabela(usuario, tabelaId) {
       WHERE i.tabela_preco_id = ? ORDER BY produto_descricao`,
     [id],
   );
+  const [vigs] = rows.length ? await getPool().query(
+    `SELECT v.* FROM tabela_preco_vigencias v WHERE v.item_id IN (?) ORDER BY v.item_id, v.vigencia_inicio DESC`, [rows.map((r) => r.id)],
+  ) : [[]];
+  const porItem = new Map();
+  for (const v of vigs) {
+    if (!porItem.has(v.item_id)) porItem.set(v.item_id, []);
+    porItem.get(v.item_id).push(formatarVigencia(v, hoje));
+  }
   return {
     tabela: tabelaSaida(tabela),
     itens: rows.map((r) => ({
       ...r,
+      // Com vigências, o preço que vale hoje é o da vigência VIGENTE (sem nenhuma: o produto está sem preço hoje).
+      precos: porItem.get(r.id) ?? [],
+      preco_vigente: porItem.has(r.id) ? (porItem.get(r.id).find((v) => v.situacao === 'VIGENTE')?.preco ?? null) : Number(r.preco_base),
       preco_base: Number(r.preco_base),
       desconto_max_pct: Number(r.desconto_max_pct),
       preco_minimo: Math.round(Number(r.preco_base) * (1 - Number(r.desconto_max_pct) / 100) * 100) / 100,
@@ -668,6 +704,14 @@ export async function salvarItemTabela(usuario, tabelaId, body) {
       ativo: booleano(body.ativo, atual ? Boolean(atual.ativo) : true) ? 1 : 0,
     };
     if (!Number.isFinite(novo.preco_base)) throw badRequest('Informe o preço.');
+    // Preço com vigência (migração 020): com "vale de", o preço entra como nova vigência (a regra do IPI vale aqui).
+    const precoInicio = data(body.preco_inicio, 'o início do preço', { obrigatorio: false });
+    const precoFim = data(body.preco_fim, 'o fim do preço', { obrigatorio: false });
+    const [[comVig]] = atual ? await conn.query('SELECT COUNT(*) AS n FROM tabela_preco_vigencias WHERE item_id = ?', [atual.id]) : [[{ n: 0 }]];
+    if (!precoInicio && precoFim) throw badRequest('Informe também a partir de quando o preço vale.');
+    if (!precoInicio && comVig.n > 0 && atual && Number(atual.preco_base) !== novo.preco_base) {
+      throw badRequest('Este produto tem preço com vigência: informe a partir de quando vale o novo preço.');
+    }
     if (novo.desconto_inicio && novo.desconto_fim && novo.desconto_fim < novo.desconto_inicio) throw badRequest('O fim do desconto não pode ser antes do início.');
     if (novo.ativo && !produto.ativo) throw badRequest('O produto está inativo. Ative o produto antes de colocá-lo à venda nesta tabela.');
     let itemId = atual?.id;
@@ -691,6 +735,74 @@ export async function salvarItemTabela(usuario, tabelaId, body) {
         await registrarEvento(conn, usuario, 'preco', itemId, 'ALTERADO', { tabela_preco_id: id, produto_id: produtoId, ...antes }, novo);
       }
     }
-    return { item: { id: itemId, tabela_preco_id: id, produto_id: produtoId, ...novo, ativo: Boolean(novo.ativo) } };
+    let vigencia = null;
+    if (precoInicio) {
+      vigencia = (await criarVigencia(usuario, VIGENCIAS.preco,
+        { item_id: itemId, preco: novo.preco_base, vigencia_inicio: precoInicio, vigencia_fim: precoFim, observacao: textoOuNull(body.preco_observacao) }, conn)).vigencia;
+    }
+    return { item: { id: itemId, tabela_preco_id: id, produto_id: produtoId, ...novo, ativo: Boolean(novo.ativo) }, vigencia };
   });
+}
+
+// Vigências de preço já cadastradas: encerrar/anotar (iniciada) ou corrigir/excluir (futura).
+export async function alterarPrecoVigencia(usuario, id, body) {
+  exigirAdmin(usuario);
+  return alterarVigencia(usuario, VIGENCIAS.preco, id, body);
+}
+
+export async function excluirPrecoVigencia(usuario, id) {
+  exigirAdmin(usuario);
+  return excluirVigencia(usuario, VIGENCIAS.preco, id);
+}
+
+// Consulta de preço: mostra a busca tabela por tabela (ordem do cliente) para um produto numa data.
+export async function consultarPreco(usuario, searchParams) {
+  exigirAdmin(usuario);
+  const pool = getPool();
+  const cod = texto(searchParams.get('cliente'));
+  if (!cod) throw badRequest('Informe o cliente (código SAP).');
+  const semZeros = (v) => (/^\d+$/.test(v) ? String(Number(v)) : v.toUpperCase());
+  const [clientes] = await pool.query('SELECT id, codigo_sap, razao_social, tabela_preco_id FROM clientes WHERE codigo_sap IS NOT NULL');
+  const cliente = clientes.find((c) => semZeros(String(c.codigo_sap).trim()) === semZeros(cod));
+  if (!cliente) throw notFound(`Cliente ${cod} não encontrado.`);
+  const prod = texto(searchParams.get('produto')).toUpperCase();
+  if (!prod) throw badRequest('Informe o produto (código SAP).');
+  const [[produto]] = await pool.query('SELECT id, codigo_sap, COALESCE(descricao, nome) AS descricao FROM produtos WHERE UPPER(codigo_sap) = ?', [prod]);
+  if (!produto) throw notFound(`Produto ${prod} não encontrado.`);
+  const dia = data(searchParams.get('data') || hojeOperacao(), 'a data');
+  const [lista] = await pool.query(
+    `SELECT t.id, t.codigo_sap, t.tipo_sap, t.nome, t.ativa, ct.ordem FROM cliente_tabelas_preco ct JOIN tabelas_preco t ON t.id = ct.tabela_preco_id
+      WHERE ct.cliente_id = ? ORDER BY ct.ordem`, [cliente.id]);
+  if (!lista.length && cliente.tabela_preco_id) {
+    const [[t]] = await pool.query('SELECT id, codigo_sap, tipo_sap, nome, ativa FROM tabelas_preco WHERE id = ?', [cliente.tabela_preco_id]);
+    if (t) lista.push({ ...t, ordem: 1 });
+  }
+  let achou = false;
+  const passos = [];
+  for (const t of lista) {
+    const [[item]] = await pool.query('SELECT id, preco_base, ativo FROM tabela_preco_itens WHERE tabela_preco_id = ? AND produto_id = ?', [t.id, produto.id]);
+    let preco = null; let periodo = null; let motivo = null;
+    if (!t.ativa) motivo = 'tabela inativa';
+    else if (!item) motivo = 'produto não está nesta tabela';
+    else if (!item.ativo) motivo = 'produto fora de venda nesta tabela';
+    else {
+      const [vs] = await pool.query('SELECT preco, vigencia_inicio, vigencia_fim FROM tabela_preco_vigencias WHERE item_id = ?', [item.id]);
+      if (!vs.length) { preco = Number(item.preco_base); periodo = 'sem vigência (vale sempre)'; }
+      else {
+        const v = vs.find((x) => x.vigencia_inicio <= dia && (!x.vigencia_fim || x.vigencia_fim >= dia));
+        if (v) { preco = Number(v.preco); periodo = `${dataBr(v.vigencia_inicio)} a ${dataBr(v.vigencia_fim)}`; }
+        else motivo = 'sem preço vigente nesta data';
+      }
+    }
+    const usado = !achou && preco != null;
+    if (usado) achou = true;
+    passos.push({ ordem: passos.length + 1, tabela: t.codigo_sap || t.nome, tipo_sap: t.tipo_sap ?? null, preco, periodo, motivo, usado });
+  }
+  return {
+    cliente: { codigo: cliente.codigo_sap, razao_social: cliente.razao_social },
+    produto: { codigo: produto.codigo_sap, descricao: produto.descricao },
+    data: dia,
+    passos,
+    preco: passos.find((p) => p.usado)?.preco ?? null,
+  };
 }

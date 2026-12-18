@@ -14,6 +14,10 @@ export type ProdutoTabela = {
   desconto_vigente?: boolean;
   desconto_inicio?: string | null;
   desconto_fim?: string | null;
+  // preço com vigência (migração 020): tabela de onde veio o preço (ordem de busca do cliente) e a vigência dele
+  tabela_origem?: string | null;
+  preco_inicio?: string | null;
+  preco_fim?: string | null;
 };
 
 // Alíquota de CBS/IBS (%) com vigência; ncm_codigo null = vale para todos os produtos.

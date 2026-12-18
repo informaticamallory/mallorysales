@@ -51,6 +51,14 @@ export type LinhaImportacao = {
   resp?: string | null;
   gerente?: string | null;
   descricao?: string;
+  // importação de preços / cliente × tabelas
+  tabela?: string;
+  preco?: number | null;
+  vigencia?: string;
+  // importação de clientes
+  representante?: string;
+  endereco?: string;
+  endereco_original?: string;
   acao: "CRIAR" | "ATUALIZAR" | "SEM_MUDANCA" | "ERRO" | "EQUIPE" | "JUNTAR";
   mudancas: string[];
   erros: string[];
@@ -113,6 +121,8 @@ export type CampoMedida = (typeof CAMPOS_MEDIDAS)[number]["c"];
 export type TabelaPreco = {
   id: number;
   codigo: string | null;
+  // A924 = hierarquia (PL-..., GS-..., numérico) · A925 = cliente (código do cliente). Vazio = tabela antiga.
+  tipo_sap?: "A924" | "A925" | null;
   nome: string;
   vigencia_inicio: string | null;
   vigencia_fim: string | null;
@@ -136,7 +146,13 @@ export type ItemPreco = {
   desconto_fim?: string | null;
   desconto_vigente?: boolean;
   ativo: boolean;
+  // Preço com vigência (migração 020). Sem vigências, vale preco_base. preco_vigente = o que vale hoje (null = sem preço hoje).
+  precos?: PrecoVigencia[];
+  preco_vigente?: number | null;
 };
+export type PrecoVigencia = { id: number; item_id: number; preco: number; vigencia_inicio: string; vigencia_fim: string | null; observacao: string | null; situacao: "VIGENTE" | "FUTURA" | "ENCERRADA" };
+export type PassoConsultaPreco = { ordem: number; tabela: string; tipo_sap: string | null; preco: number | null; periodo: string | null; motivo: string | null; usado: boolean };
+export type ConsultaPreco = { cliente: { codigo: string; razao_social: string }; produto: { codigo: string; descricao: string }; data: string; passos: PassoConsultaPreco[]; preco: number | null };
 
 export type Ncm = { codigo: string; descricao: string; ativo: boolean; produtos?: number; ipi_vigente?: number | null };
 
@@ -198,6 +214,16 @@ export const adminApi = {
     id ? apiFetch<{ tabela: TabelaPreco }>(`/api/admin/tabelas-preco/${id}`, json("PATCH", body)) : apiFetch<{ tabela: TabelaPreco }>("/api/admin/tabelas-preco", json("POST", body)),
   itensTabela: (id: number) => apiFetch<{ tabela: TabelaPreco; itens: ItemPreco[] }>(`/api/admin/tabelas-preco/${id}/itens`),
   salvarItem: (tabelaId: number, body: unknown) => apiFetch<{ item: ItemPreco }>(`/api/admin/tabelas-preco/${tabelaId}/itens`, json("PUT", body)),
+  alterarPrecoVigencia: (id: number, body: unknown) => apiFetch<{ vigencia: PrecoVigencia }>(`/api/admin/preco-vigencias/${id}`, json("PATCH", body)),
+  excluirPrecoVigencia: (id: number) => apiFetch<{ ok: true }>(`/api/admin/preco-vigencias/${id}`, { method: "DELETE" }),
+  importarPrecos: (modo: "previa" | "aplicar", body: { nome_arquivo: string; conteudo_base64: string }) =>
+    apiFetch<ResultadoImportacao>(`/api/admin/precos/importar?modo=${modo}`, json("POST", body)),
+  importarClienteTabelas: (modo: "previa" | "aplicar", body: { nome_arquivo: string; conteudo_base64: string }) =>
+    apiFetch<ResultadoImportacao>(`/api/admin/clientes-tabelas/importar?modo=${modo}`, json("POST", body)),
+  importarClientes: (modo: "previa" | "aplicar", body: { nome_arquivo: string; conteudo_base64: string }) =>
+    apiFetch<ResultadoImportacao>(`/api/admin/clientes/importar?modo=${modo}`, json("POST", body)),
+  consultaPreco: (p: { cliente: string; produto: string; data: string }) => apiFetch<ConsultaPreco>(`/api/admin/precos/consulta${qs(p)}`),
+  tabelasDoCliente: (clienteId: number) => apiFetch<{ tabelas: { ordem: number; id: number; codigo: string | null; tipo_sap: string | null; nome: string; ativa: boolean }[] }>(`/api/admin/clientes/${clienteId}/tabelas-preco`),
 
   ncm: (busca?: string) => apiFetch<{ ncm: Ncm[] }>(`/api/admin/ncm${qs({ busca })}`),
   salvarNcm: (codigo: string | null, body: unknown) =>

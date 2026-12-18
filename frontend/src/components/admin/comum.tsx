@@ -10,12 +10,12 @@ export const rotulo = "mb-1 block text-xs font-medium text-slate-600";
 export const th = "px-3 py-2.5 text-left text-xs font-medium uppercase text-muted-foreground";
 export const td = "px-3 py-2.5 align-top";
 
-export function Cabecalho({ titulo, descricao, acao }: { titulo: string; descricao: string; acao?: React.ReactNode }) {
+export function Cabecalho({ titulo, descricao, acao }: { titulo: string; descricao?: string; acao?: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <h2 className="text-lg font-semibold">{titulo}</h2>
-        <p className="text-sm text-muted-foreground">{descricao}</p>
+        {descricao && <p className="text-sm text-muted-foreground">{descricao}</p>}
       </div>
       {acao}
     </div>

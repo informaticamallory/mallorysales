@@ -9,6 +9,8 @@ import { gruposApi, SITUACAO_CADASTRO, type GrupoArvore, type SituacaoCadastro }
 import { GruposGestaoModal } from "@/components/grupos-gestao";
 import { arquivoParaBase64, novaChave, pedidosApi, TAMANHO_MAX_ANEXO } from "@/lib/pedidos";
 import { SeloCadastro } from "@/components/cadastro-situacao";
+import { ImportarPlanilha } from "@/components/admin/importar-representantes";
+import { adminApi } from "@/lib/admin";
 
 export const Route = createFileRoute("/_authenticated/clientes")({
   head: () => ({ meta: [{ title: "Clientes — CRM" }] }),
@@ -135,12 +137,47 @@ function formatDate(value?: string | null) {
 }
 
 function getRepresentativeCode(cliente: Cliente) {
-  return cliente.codigo_representante ?? cliente.codigo_representante_sap ?? (cliente.vendedor_id ? `REP ${cliente.vendedor_id}` : "—");
+  // representante_sap: código do representante no SAP (Eqp. Vendas da importação), mesmo sem usuário no CRM
+  return cliente.codigo_representante ?? cliente.codigo_representante_sap ?? (cliente as { representante_sap?: string | null }).representante_sap ?? (cliente.vendedor_id ? `REP ${cliente.vendedor_id}` : "—");
 }
 
 function getCustomerStatus(cliente: Cliente) {
   return cliente.status === "ativo" ? "IMPLANTADO" : "NÃO IMPLANTADO";
 }
+// Paginação da lista: "1–50 de 10.935" · Anterior 1 … 4 5 6 … 219 Próxima · Por página.
+function Paginacao({ pagina, porPagina, total, carregando, onPagina, onPorPagina }: {
+  pagina: number; porPagina: number; total: number; carregando: boolean; onPagina: (p: number) => void; onPorPagina: (n: number) => void;
+}) {
+  const paginas = Math.max(1, Math.ceil(total / porPagina));
+  const inicio = (pagina - 1) * porPagina + 1;
+  const fim = Math.min(pagina * porPagina, total);
+  const numeros: (number | "…")[] = [];
+  for (let p = 1; p <= paginas; p++) {
+    if (p === 1 || p === paginas || Math.abs(p - pagina) <= 1) numeros.push(p);
+    else if (numeros[numeros.length - 1] !== "…") numeros.push("…");
+  }
+  const fmt = (n: number) => n.toLocaleString("pt-BR");
+  const botao = "min-h-8 rounded-full px-3 text-xs font-medium disabled:opacity-40";
+  return (
+    <div className="flex flex-col items-center gap-3 text-sm text-muted-foreground sm:grid sm:grid-cols-[1fr_auto_1fr]">
+      <span className="sm:justify-self-start">{fmt(inicio)}–{fmt(fim)} de {fmt(total)}{carregando ? " · carregando..." : ""}</span>
+      <nav className="flex flex-wrap items-center justify-center gap-1" aria-label="Páginas">
+        <button type="button" disabled={pagina <= 1} onClick={() => onPagina(pagina - 1)} className={`${botao} border border-border bg-card hover:bg-muted`}>Anterior</button>
+        {numeros.map((n, i) => n === "…"
+          ? <span key={`r${i}`} className="px-1">…</span>
+          : <button key={n} type="button" onClick={() => onPagina(n)} aria-current={n === pagina ? "page" : undefined}
+              className={`${botao} min-w-8 ${n === pagina ? "bg-primary text-white" : "hover:bg-muted"}`}>{fmt(n)}</button>)}
+        <button type="button" disabled={pagina >= paginas} onClick={() => onPagina(pagina + 1)} className={`${botao} border border-border bg-card hover:bg-muted`}>Próxima</button>
+      </nav>
+      <label className="flex items-center gap-2 sm:justify-self-end">Por página
+        <select value={porPagina} onChange={(e) => onPorPagina(Number(e.target.value))} className="min-h-8 rounded-md border border-border bg-card px-2 text-sm text-foreground">
+          {[20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 function ClientesPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
@@ -161,32 +198,47 @@ function ClientesPage() {
   const [filtroCadastro, setFiltroCadastro] = useState<SituacaoCadastro | "">("");
   const [filtroGrupo, setFiltroGrupo] = useState<string>("");
   const [gerindoGrupos, setGerindoGrupos] = useState(false);
+  const [importando, setImportando] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => setIsAdmin(String(data.user?.perfil ?? "").toUpperCase() === "ADMIN"));
+  }, []);
   const { data: arvore } = useQuery({ queryKey: ["grupos-arvore", "clientes"], queryFn: () => gruposApi.arvore({}) });
   const grupos = arvore?.grupos ?? [];
   const nomeGrupo = (id?: number | null) => (id ? grupos.find((g) => g.id === Number(id))?.nome ?? null : null);
   const podeGerirGrupos = arvore?.permissoes.gerir_grupos ?? false;
   const podeVincular = arvore?.permissoes.vincular_polos ?? false;
 
-  const { data: clientes = [] } = useQuery({
-    queryKey: ["clientes"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("clientes").select("*").order("nome");
-      if (error) throw error;
-      return data as Cliente[];
-    },
+  // A carteira pode ter milhares de clientes: a busca e os filtros são feitos no servidor, que devolve
+  // só uma página (100, com "Mostrar mais"), o total e os contadores da situação do cadastro.
+  const [termo, setTermo] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setTermo(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+  const [porPagina, setPorPagina] = useState(50);
+  const [pagina, setPagina] = useState(1);
+  useEffect(() => setPagina(1), [termo, filtroCadastro, filtroGrupo, porPagina]);
+  const { data: pesquisa, isFetching: buscando } = useQuery({
+    queryKey: ["clientes", "pesquisa", termo, filtroCadastro, filtroGrupo, porPagina, pagina],
+    queryFn: () => apiFetch<{ clientes: Cliente[]; total: number; total_carteira: number; contadores: Partial<Record<SituacaoCadastro, number>> }>(
+      `/api/clientes/pesquisa?${new URLSearchParams({ q: termo, situacao: filtroCadastro, grupo: filtroGrupo, limite: String(porPagina), offset: String((pagina - 1) * porPagina) })}`),
+    placeholderData: (anterior) => anterior,
   });
+  const clientes = pesquisa?.clientes ?? [];
 
   // ?editar=ID (vindo da Minha carteira) abre o formulário de edição daquele cliente.
   const editarPendente = useRef(typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("editar")) || null : null);
   useEffect(() => {
-    if (!editarPendente.current || !clientes.length) return;
-    const alvo = clientes.find((c) => Number(c.id) === editarPendente.current);
+    const id = editarPendente.current;
+    if (!id) return;
     editarPendente.current = null;
     window.history.replaceState(null, "", window.location.pathname);
-    if (alvo) abrirModal(alvo);
-    else toast.error("Cliente não encontrado na sua carteira.");
+    apiFetch<{ clientes: Cliente[] }>(`/api/clientes?id=${id}`)
+      .then(({ clientes: [alvo] }) => (alvo ? abrirModal(alvo) : toast.error("Cliente não encontrado na sua carteira.")))
+      .catch(() => toast.error("Cliente não encontrado na sua carteira."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clientes]);
+  }, []);
 
   const save = useMutation({
     mutationFn: async ({ c: comGrupo, arquivos, grupoId }: { c: ClienteForm; arquivos: Arquivos; grupoId: number | null | undefined }) => {
@@ -273,15 +325,10 @@ function ClientesPage() {
     },
   });
 
-  const contadores = { EM_ANALISE: 0, PENDENCIA: 0, CONCLUIDO: 0 } as Record<SituacaoCadastro, number>;
-  for (const c of clientes) if (c.cadastro_situacao && c.cadastro_situacao in contadores) contadores[c.cadastro_situacao as SituacaoCadastro] += 1;
-  const filtered = clientes.filter((c) =>
-    (!filtroCadastro || c.cadastro_situacao === filtroCadastro) &&
-    (!filtroGrupo || (filtroGrupo === "sem" ? !c.grupo_id : String(c.grupo_id ?? "") === filtroGrupo)) &&
-    [c.razao_social, c.nome, c.nome_fantasia, c.documento, c.cnpj, c.codigo_sap, c.inscricao_estadual, c.cidade, c.email, nomeGrupo(c.grupo_id)].some((f) =>
-      String(f ?? "").toLowerCase().includes(search.toLowerCase())
-    )
-  );
+  const contadores = { EM_ANALISE: 0, PENDENCIA: 0, CONCLUIDO: 0, ...pesquisa?.contadores } as Record<SituacaoCadastro, number>;
+  const filtered = clientes; // já filtrados no servidor (texto, situação e grupo)
+  const total = pesquisa?.total ?? 0;
+  const totalCarteira = pesquisa?.total_carteira ?? 0;
 
   return (
     <AppLayout title="Clientes">
@@ -290,7 +337,7 @@ function ClientesPage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h1 className="text-2xl font-semibold">Clientes</h1>
-              <p className="text-sm text-muted-foreground">{clientes.length} cadastrado{clientes.length !== 1 ? "s" : ""}</p>
+              <p className="text-sm text-muted-foreground">{totalCarteira} cadastrado{totalCarteira !== 1 ? "s" : ""}{(termo || filtroCadastro || filtroGrupo) ? ` · ${total} na busca` : ""}</p>
             </div>
             <button onClick={() => abrirModal({})} className="flex shrink-0 items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-600 sm:hidden">
               <i className="ri-add-line" /> Novo
@@ -309,6 +356,11 @@ function ClientesPage() {
             {podeGerirGrupos && (
               <button type="button" onClick={() => setGerindoGrupos(true)} className="flex shrink-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted sm:px-4">
                 <i className="ri-node-tree" /> Grupos
+              </button>
+            )}
+            {isAdmin && (
+              <button type="button" onClick={() => setImportando(true)} className="hidden shrink-0 items-center gap-2 rounded-md border border-border px-4 py-2 text-sm hover:bg-muted sm:flex">
+                <i className="ri-file-excel-2-line" /> Importar clientes
               </button>
             )}
             <button
@@ -442,11 +494,30 @@ function ClientesPage() {
             </table>
           </div>
         </div>
+        {total > 0 && (
+          <Paginacao pagina={pagina} porPagina={porPagina} total={total} carregando={buscando}
+            onPagina={(p) => { setPagina(p); window.scrollTo({ top: 0, behavior: "smooth" }); }} onPorPagina={setPorPagina} />
+        )}
       </div>
 
       {modal && <ClienteModal initial={modal} onClose={() => setModal(null)} onSave={(c, arquivos, grupoId) => save.mutate({ c, arquivos, grupoId })} saving={save.isPending}
         grupos={grupos} podeVincular={podeVincular} nomeGrupo={nomeGrupo(modal.grupo_id)} />}
       {gerindoGrupos && <GruposGestaoModal grupos={grupos} podeDefinirCarteira={arvore?.permissoes.definir_carteira_grupo ?? false} onClose={() => setGerindoGrupos(false)} />}
+      {importando && (
+        <ImportarPlanilha titulo="Importar clientes" subtitulo="Cadastro de clientes do portal (SAP): uma linha por cliente" onClose={() => setImportando(false)}
+          importar={adminApi.importarClientes} invalidar={["clientes"]} rotuloNome="Cliente"
+          coluna={{ titulo: "Endereço · representante · busca do preço", valor: (l) => <div className="whitespace-normal">
+            <div title={l.endereco_original ? `No SAP: ${l.endereco_original}` : undefined}>{l.endereco ?? "—"}</div>
+            <div className="text-muted-foreground">{l.representante ?? "—"}</div>
+            <div className="text-muted-foreground">{l.tabela ?? "—"}</div>
+          </div> }}
+          ajuda={<>
+            <p><b>Colunas usadas:</b> Cliente (código SAP, a chave), Desc. Cliente, Nome 2, CNPJ, Insc. Estadual, Endereço, Local, UF, CEP, Telefone, Email,
+              Cond. Pgto, Forma de Pgto, Dt Criação, Eqp. Vendas (representante), Plataforma (PL), Grp Sup. (GS) e Area Dist.</p>
+            <p className="mt-1">Cliente que já existe é atualizado (célula vazia não apaga nada); o novo é criado. O endereço vem numa linha só e é separado
+              em rua, número, complemento e bairro. A busca do preço fica: cliente → PL → GS → área, com as tabelas que já existem (importe os preços antes).</p>
+          </>} />
+      )}
       {viewing && <ClienteViewModal cliente={viewing} onClose={() => setViewing(null)} onEdit={() => { abrirModal(viewing); setViewing(null); }} />}
     </AppLayout>
   );

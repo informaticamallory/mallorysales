@@ -163,12 +163,10 @@ function PedidosPage() {
     queryKey: ["pedidos-all", busca2],
     queryFn: () => pedidosApi.listar(busca2),
   });
-  const { data: dadosClientes } = useQuery({
-    queryKey: ["clientes-pedido"],
-    queryFn: () => apiFetch<{ clientes: ClienteOption[] }>("/api/clientes?order=razao_social").then((r) => r.clientes),
-  });
   const { data: opcoesFiltro } = useQuery({ queryKey: ["pedidos-filtros"], queryFn: () => pedidosApi.filtros(), staleTime: 60_000 });
-  const data = { pedidos: lista0?.pedidos ?? [], clientes: dadosClientes ?? [] };
+  // A carteira pode ter milhares de clientes: o filtro "Cliente" lista só quem tem pedido, e o campo de cliente
+  // do pedido busca no servidor enquanto o usuário digita (ver PedidoEditor).
+  const data = { pedidos: lista0?.pedidos ?? [], clientes: (opcoesFiltro?.clientes ?? []) as ClienteOption[] };
   // Etapa 4: sem conexão a lista do servidor não carrega; a tela mostra só os pedidos do aparelho.
   const semConexaoLista = !online || erroSemConexao(erroLista);
 
@@ -687,9 +685,7 @@ function PedidosPage() {
           pacote={editor.offline ? guardado?.pacote ?? null : null}
           pacoteBaixadoEm={guardado?.baixado_em ?? null}
           grupos={editor.offline ? guardado?.pacote.grupos ?? [] : opcoesFiltro?.grupos ?? []}
-          clientes={editor.offline
-            ? (guardado?.pacote.clientes ?? [])
-            : data.clientes.filter((c) => c.ativo !== false || Number(c.id) === Number(editor.pedido.cliente_id))}
+          clientes={editor.offline ? (guardado?.pacote.clientes ?? []) : null}
           onSave={(state, acao, solicitar, opcoes) => {
             if (state.revisao) void confirmarRevisao(state, opcoes);
             else if (state.offline) { if (guardado) void salvarNoAparelho(state, guardado.pacote); }
@@ -1189,7 +1185,7 @@ const readOnlyCls = "w-full mt-1 px-4 py-3 rounded-md border border-slate-200 bg
 function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave, saving, pacote = null, pacoteBaixadoEm = null }: {
   state: EditorState;
   setState: (s: EditorState | null) => void;
-  clientes: ClienteOption[];
+  clientes: ClienteOption[] | null; // null = online: busca no servidor
   grupos: { id: number; nome: string }[];
   onSave: (s: EditorState, acao: Acao, solicitar?: boolean, opcoes?: OpcoesPedido) => void;
   saving: boolean;
@@ -1205,8 +1201,26 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
   // Grupo → polo: o grupo só restringe a lista de clientes (polos) da carteira; o pedido é sempre do polo escolhido.
   const [grupoCliente, setGrupoCliente] = useState("");
   const nomeGrupo = (id: number | null | undefined) => grupos.find((g) => Number(g.id) === Number(id))?.nome ?? null;
-  const clientes = useMemo(() => todosClientes.filter((c) => !grupoCliente || Number(c.id) === Number(pedido.cliente_id)
-    || (grupoCliente === "sem" ? !c.grupo_id : String(c.grupo_id) === grupoCliente)), [todosClientes, grupoCliente, pedido.cliente_id]);
+  const [clienteBuscaServidor, setClienteBuscaServidor] = useState("");
+  // Online: o cliente escolhido vem pelo id e a lista do campo vem da busca no servidor (a carteira pode ter milhares).
+  const buscaNoServidor = todosClientes == null;
+  const { data: clienteSelecionado } = useQuery({
+    queryKey: ["cliente-do-pedido", pedido.cliente_id],
+    queryFn: () => apiFetch<{ clientes: ClienteOption[] }>(`/api/clientes?id=${pedido.cliente_id}`).then((r) => r.clientes[0] ?? null),
+    enabled: buscaNoServidor && pedido.cliente_id != null,
+    staleTime: 60_000,
+  });
+  const { data: encontrados = [], isFetching: buscandoClientes } = useQuery({
+    queryKey: ["clientes-busca-pedido", clienteBuscaServidor, grupoCliente],
+    queryFn: () => apiFetch<{ clientes: ClienteOption[] }>(`/api/clientes/pesquisa?${new URLSearchParams({ q: clienteBuscaServidor, grupo: grupoCliente, ativos: "1", limite: "12" })}`).then((r) => r.clientes),
+    enabled: buscaNoServidor,
+    placeholderData: (anterior) => anterior,
+  });
+  const clientes = useMemo(() => {
+    if (buscaNoServidor) return [...(clienteSelecionado ? [clienteSelecionado] : []), ...encontrados.filter((c) => Number(c.id) !== Number(clienteSelecionado?.id))];
+    return (todosClientes ?? []).filter((c) => !grupoCliente || Number(c.id) === Number(pedido.cliente_id)
+      || (grupoCliente === "sem" ? !c.grupo_id : String(c.grupo_id) === grupoCliente));
+  }, [buscaNoServidor, clienteSelecionado, encontrados, todosClientes, grupoCliente, pedido.cliente_id]);
   const [grupo, setGrupo] = useState("");
   const [codigoBusca, setCodigoBusca] = useState("");
   const colunasItens = useColunasItens();
@@ -1221,11 +1235,14 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
 
   // Vendedor, tabela, preços, grupos e condições do cliente selecionado: tudo vem do banco
   // (offline: do pacote baixado para o aparelho, no mesmo formato).
+  // O preço com vigência é o da data de faturamento (sem ela, hoje): mudar a data busca os preços de novo.
+  const dataPreco = /^\d{4}-\d{2}-\d{2}$/.test(pedido.data_faturamento ?? "") ? pedido.data_faturamento : "";
   const { data: opcoesServidor, isFetching: carregandoServidor, error: erroServidor } = useQuery({
-    queryKey: ["opcoes-pedido", pedido.cliente_id],
-    queryFn: () => apiFetch<OpcoesPedido>(`/api/comercial/opcoes-pedido?cliente_id=${pedido.cliente_id}`),
+    queryKey: ["opcoes-pedido", pedido.cliente_id, dataPreco],
+    queryFn: () => apiFetch<OpcoesPedido>(`/api/comercial/opcoes-pedido?cliente_id=${pedido.cliente_id}${dataPreco ? `&data=${dataPreco}` : ""}`),
     enabled: pedido.cliente_id != null && !offline,
     staleTime: 0,
+    placeholderData: (anterior, consulta) => (consulta?.queryKey[1] === pedido.cliente_id ? anterior : undefined),
   });
   const opcoesOffline = useMemo(() => (offline && pacote ? opcoesDoPacote(pacote, pedido.cliente_id) : null), [offline, pacote, pedido.cliente_id]);
   const opcoes: OpcoesPedido | undefined = offline ? opcoesOffline ?? undefined : opcoesServidor;
@@ -1271,11 +1288,21 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
     return doc ? `${nome} - ${doc}` : nome;
   }
 
+  // Online: a busca vai ao servidor 300 ms depois de parar de digitar; com o nome do cliente escolhido, lista os primeiros.
+  useEffect(() => {
+    if (!buscaNoServidor) return;
+    const termo = clienteSelecionado && clienteBusca === clienteLabel(clienteSelecionado) ? "" : clienteBusca.trim();
+    const t = setTimeout(() => setClienteBuscaServidor(termo), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clienteBusca, buscaNoServidor, clienteSelecionado]);
+
   const clientesFiltrados = useMemo(() => {
+    if (buscaNoServidor) return encontrados.slice(0, 12);
     const termo = clienteBusca.trim().toLowerCase();
     const texto = (c: ClienteOption) => [c.nome, c.razao_social, c.nome_fantasia, c.documento, c.cnpj, c.email, c.email_xml, c.telefone].filter(Boolean).join(" ").toLowerCase();
     return (termo ? clientes.filter((c) => texto(c).includes(termo)) : clientes).slice(0, 12);
-  }, [clienteBusca, clientes]);
+  }, [clienteBusca, clientes, buscaNoServidor, encontrados]);
 
   function setPedido(patch: Partial<EditorState["pedido"]>) {
     setState({ ...state, retornoRegras: null, pedido: { ...state.pedido, ...patch } });
@@ -1293,6 +1320,24 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
     setClienteBusca(clienteLabel(cliente));
     setClienteOpen(false);
   }
+
+  // Data de faturamento mudou o preço de tabela: o item que estava no preço de tabela anterior acompanha o novo
+  // (preço digitado pelo representante fica como está).
+  const precosAnteriores = useRef<Map<number, number>>(new Map());
+  useEffect(() => {
+    const novos = new Map((opcoes?.produtos ?? []).map((p) => [p.id, p.preco_base]));
+    const antes = precosAnteriores.current;
+    precosAnteriores.current = novos;
+    if (!antes.size || !novos.size) return;
+    const ajustados: Record<number, LinhaItem> = {};
+    for (const [id, preco] of novos) {
+      const anterior = antes.get(id);
+      const item = itens[id];
+      if (anterior != null && anterior !== preco && item && Math.abs(parseNumero(item.preco_unitario) - anterior) < 0.005) ajustados[id] = { ...item, preco_unitario: String(preco) };
+    }
+    if (Object.keys(ajustados).length) setState({ ...state, retornoRegras: null, itens: { ...itens, ...ajustados } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opcoes?.produtos]);
 
   function atualizarItem(produto: ProdutoTabela, patch: Partial<LinhaItem>) {
     const atual = itens[produto.id] ?? {
@@ -1330,6 +1375,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
   const problemas = opcoes?.problemas ?? [];
   const errosItens = linhas.filter((l) => l.erro);
   const itensValidos = linhas.filter((l) => l.quantidadeNum > 0 && !l.erro);
+  const dataBrCurta = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
 
   // Avaliação das regras no servidor enquanto edita (sem gravar), com pequena espera.
   const corpoAvaliacao = useMemo(() => JSON.stringify({
@@ -1470,7 +1516,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
               {clienteOpen && !clienteFixo && (
                 <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
                   {clientesFiltrados.length === 0 ? (
-                    <div className="px-4 py-3 text-sm text-muted-foreground">Nenhum cliente encontrado na sua carteira.</div>
+                    <div className="px-4 py-3 text-sm text-muted-foreground">{buscandoClientes ? "Buscando..." : "Nenhum cliente encontrado na sua carteira."}</div>
                   ) : (
                     clientesFiltrados.map((cliente) => (
                       <button key={cliente.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => selectCliente(cliente)} className="block w-full px-4 py-3 text-left text-sm hover:bg-slate-50 focus:bg-slate-50 focus:outline-none">
@@ -1606,7 +1652,9 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                     const celula = (chave: string) => {
                       switch (chave) {
                         case "ncm": return produto.ncm_codigo ?? "—";
-                        case "preco_tabela": return fmtMoney(produto.preco_base);
+                        case "preco_tabela": return produto.tabela_origem
+                          ? <span title={`Preço da tabela ${produto.tabela_origem}${produto.preco_inicio ? `, vigente de ${dataBrCurta(produto.preco_inicio)} a ${produto.preco_fim ? dataBrCurta(produto.preco_fim) : "sem fim"}` : ""}`}>{fmtMoney(produto.preco_base)}</span>
+                          : fmtMoney(produto.preco_base);
                         case "desc_max": return `${produto.desconto_max_pct}%`;
                         case "bc_cbs": return imp.aliqCbs == null ? "—" : fmtMoney(subtotal);
                         case "aliq_cbs": return imp.aliqCbs == null ? "—" : pct(imp.aliqCbs);
