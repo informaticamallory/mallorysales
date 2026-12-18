@@ -118,7 +118,7 @@ function ListaCarteira({ abas }: { abas: React.ReactNode }) {
             {buscaAtiva ? `Nenhum cliente encontrado para "${buscaAtiva}".` : "Nenhum cliente neste filtro."}
           </p>
         )}
-        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {data?.clientes.map((c) => (
             <ClienteCard key={c.id} cliente={c} />
           ))}
@@ -136,7 +136,7 @@ function ListaCarteira({ abas }: { abas: React.ReactNode }) {
 function ClienteCard({ cliente: c }: { cliente: ClienteCarteira }) {
   const fone = somenteDigitos(c.telefone);
   return (
-    <li className={`rounded-lg border border-slate-200 bg-card p-4 shadow-sm`}>
+    <li className="min-w-0 rounded-lg border border-slate-200 bg-card p-4 shadow-sm">
       <Link to={`/cliente/${c.id}`} className="block">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
