@@ -45,6 +45,22 @@ export const PEDIDO_STATUS = [
   { key: "ORCAMENTO_PERDIDO", label: "Orçamento perdido", color: "bg-slate-200 text-slate-600", aliases: [] },
 ] as const;
 
+// Etapa da negociação do orçamento em aberto (migração 022): o status continua ORCAMENTO.
+export const ETAPAS_ORCAMENTO = [
+  { key: "", label: "Orçamento em aberto" },
+  { key: "PROPOSTA_ENVIADA", label: "Proposta enviada" },
+  { key: "AGUARDANDO_CLIENTE", label: "Aguardando cliente" },
+  { key: "NEGOCIANDO", label: "Negociando" },
+  { key: "FECHANDO", label: "Fechando pedido" },
+] as const;
+
+// Situação para exibir: orçamento em aberto mostra a etapa da negociação.
+export function situacaoDoPedido(p: { status: unknown; etapa_orcamento?: string | null }) {
+  const st = getPedidoStatus(String(p.status ?? ""));
+  if (st.key !== "ORCAMENTO" || !p.etapa_orcamento) return st;
+  return { ...st, label: ETAPAS_ORCAMENTO.find((e) => e.key === p.etapa_orcamento)?.label ?? st.label };
+}
+
 export function getPedidoStatus(status: string | null | undefined) {
   const value = String(status ?? "").trim();
   const normalized = value.toUpperCase();

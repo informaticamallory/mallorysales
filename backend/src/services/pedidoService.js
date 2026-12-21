@@ -375,6 +375,8 @@ async function validarCabecalho(conn, usuario, body, cliente, { exigirNumero }) 
       validade_orcamento: dataOpcional(body.validade_orcamento, 'Validade do orçamento'),
       observacao: texto(body.observacao ?? body.observacoes) || null,
       observacao_interna: texto(body.observacao_interna).slice(0, 2000) || null,
+      // Situação da negociação (só orçamento; opcional). Ausente no corpo = mantém a atual.
+      etapa_orcamento: body.etapa_orcamento === undefined ? undefined : etapaOrcamento(body.etapa_orcamento),
     },
     tabela,
   };
@@ -507,12 +509,13 @@ export async function criarPedido(usuario, body, { origem = 'WEB', detalheCriaca
         (numero_interno, cliente_id, vendedor_id, codigo_representante_sap, tabela_preco_id, status, origem,
          condicao_pagamento, data_entrega, observacao, observacoes, valor_total, total, user_id, data_pedido,
          data_faturamento, vendedor, tipo_pedido, tipo_frete, tabela_preco, pedido_orcamento, chave_idempotencia,
-         validade_orcamento, regras_resultado, observacao_interna, versao)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+         validade_orcamento, regras_resultado, observacao_interna, etapa_orcamento, versao)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       [c.numero_interno, c.cliente_id, c.vendedor_id, c.codigo_representante_sap, c.tabela_preco_id, destino.status, origem,
         c.condicao_pagamento, c.data_entrega, c.observacao, c.observacao, doc.total, doc.total, usuario.id, dataPedidoAgora(),
         c.data_faturamento, c.vendedor, c.tipo_pedido, c.tipo_frete, c.tabela_preco, acao === 'orcamento' ? 1 : 0, chave,
-        acao === 'orcamento' ? c.validade_orcamento : null, JSON.stringify(doc.avaliacao), c.observacao_interna],
+        acao === 'orcamento' ? c.validade_orcamento : null, JSON.stringify(doc.avaliacao), c.observacao_interna,
+        acao === 'orcamento' && destino.status === 'ORCAMENTO' ? c.etapa_orcamento ?? null : null],
     );
     pedidoId = result.insertId;
     await inserirItens(conn, pedidoId, doc.itens);
@@ -584,6 +587,12 @@ export async function atualizarPedido(usuario, id, body) {
     );
     await conn.query('DELETE FROM pedido_itens WHERE pedido_id = ?', [atual.id]);
     await inserirItens(conn, atual.id, doc.itens);
+    if (atual.pedido_orcamento && destino.status === 'ORCAMENTO' && c.etapa_orcamento !== undefined && (atual.etapa_orcamento ?? null) !== c.etapa_orcamento) {
+      await conn.query('UPDATE pedidos SET etapa_orcamento = ? WHERE id = ?', [c.etapa_orcamento, atual.id]);
+      await registrarEvento(conn, atual.id, usuario.id, 'ETAPA_ORCAMENTO', {
+        detalhe: `${ROTULO_ETAPA[atual.etapa_orcamento] ?? 'Em aberto'} → ${ROTULO_ETAPA[c.etapa_orcamento] ?? 'Em aberto'}`,
+      });
+    }
     if (!destino.solicitar && status === 'AGUARDANDO_APROVACAO') {
       await conn.query("UPDATE pedido_aprovacoes SET status = 'SUBSTITUIDO' WHERE pedido_id = ? AND status = 'PENDENTE'", [atual.id]);
     }
@@ -957,14 +966,34 @@ export async function cancelarPedido(usuario, id, body) {
   return { pedido: await obterPedido(usuario, id) };
 }
 
+// Exclusão: quem tem o pedido na carteira (o próprio representante, o gerente dele ou o Admin) pode excluir enquanto o
+// documento não saiu do CRM. Enviado/confirmado/rejeitado pelo SAP, orçamento convertido ou perdido e cancelado ficam
+// (são histórico). O registro da exclusão vai para cadastro_eventos, porque os eventos do pedido somem junto com ele.
+export const STATUS_EXCLUIVEIS = ['RASCUNHO', 'REPROVADO', 'ORCAMENTO', 'AGUARDANDO_APROVACAO', 'PENDENTE_TXT'];
+
 export async function excluirPedido(usuario, id) {
-  if (!usuario.isAdmin) throw forbidden('Somente o administrador pode excluir pedidos.');
   const conn = await getPool().getConnection();
   try {
     await conn.beginTransaction();
     const pedido = await pedidoDaCarteira(conn, usuario, id, { paraAtualizar: true });
-    if (['TXT_GERADO', 'ENVIADO_SAP', 'IMPORTADO'].includes(pedido.status)) throw conflict('Pedido já enviado ao SAP não pode ser excluído.');
+    if (!STATUS_EXCLUIVEIS.includes(pedido.status)) {
+      throw conflict(`${pedido.pedido_orcamento ? 'Orçamento' : 'Pedido'} na situação "${ROTULO_STATUS[pedido.status] ?? pedido.status}" não pode ser excluído.`);
+    }
+    if (await envioPendente(conn, pedido.id)) throw conflict('Há um envio ao SAP com resultado incerto. O administrador precisa conferir antes.');
+    // Rascunho vindo de um orçamento: o orçamento volta a ficar em aberto (como no cancelamento).
+    if (pedido.orcamento_origem_id) {
+      const [r] = await conn.query("UPDATE pedidos SET status = 'ORCAMENTO', pedido_convertido_id = NULL WHERE id = ? AND pedido_convertido_id = ? AND status = 'ORCAMENTO_CONVERTIDO'",
+        [pedido.orcamento_origem_id, pedido.id]);
+      if (r.affectedRows) await registrarEvento(conn, pedido.orcamento_origem_id, usuario.id, 'REABERTO', { para: 'ORCAMENTO', detalhe: `Pedido ${pedido.id} excluído` });
+    }
     await conn.query('UPDATE pedidos SET pedido_convertido_id = NULL WHERE pedido_convertido_id = ?', [pedido.id]);
+    await conn.query(
+      'INSERT INTO cadastro_eventos (entidade, entidade_id, acao, antes, depois, usuario_id) VALUES (?, ?, ?, ?, ?, ?)',
+      ['pedido', String(pedido.id), 'EXCLUIDO', JSON.stringify({
+        numero: pedido.numero_interno ?? null, orcamento: Boolean(pedido.pedido_orcamento), status: pedido.status,
+        cliente_id: pedido.cliente_id, vendedor_id: pedido.vendedor_id, valor_total: pedido.valor_total,
+      }), null, usuario.id],
+    );
     await conn.query('DELETE FROM pedido_itens WHERE pedido_id = ?', [pedido.id]);
     await conn.query('DELETE FROM pedidos WHERE id = ?', [pedido.id]);
     await conn.commit();
@@ -974,6 +1003,40 @@ export async function excluirPedido(usuario, id) {
   } finally {
     conn.release();
   }
+}
+
+// Etapa da negociação de um orçamento em aberto (migração 022). Vazia = "Orçamento em aberto".
+export const ETAPAS_ORCAMENTO = ['PROPOSTA_ENVIADA', 'AGUARDANDO_CLIENTE', 'NEGOCIANDO', 'FECHANDO'];
+const ROTULO_ETAPA = { PROPOSTA_ENVIADA: 'Proposta enviada', AGUARDANDO_CLIENTE: 'Aguardando cliente', NEGOCIANDO: 'Negociando', FECHANDO: 'Fechando pedido' };
+
+function etapaOrcamento(valor) {
+  const etapa = valor == null || valor === '' ? null : String(valor).trim().toUpperCase();
+  if (etapa && !ETAPAS_ORCAMENTO.includes(etapa)) throw badRequest('Situação do orçamento inválida.');
+  return etapa;
+}
+
+export async function alterarEtapaOrcamento(usuario, id, body = {}) {
+  const etapa = body?.etapa == null || body.etapa === '' ? null : String(body.etapa).trim().toUpperCase();
+  const conn = await getPool().getConnection();
+  try {
+    await conn.beginTransaction();
+    const p = await pedidoDaCarteira(conn, usuario, id, { paraAtualizar: true });
+    if (etapa && !ETAPAS_ORCAMENTO.includes(etapa)) throw badRequest('Etapa inválida.');
+    if (p.status !== 'ORCAMENTO') throw conflict('Só o orçamento em aberto tem etapa de negociação.');
+    if ((p.etapa_orcamento ?? null) !== etapa) {
+      await conn.query('UPDATE pedidos SET etapa_orcamento = ? WHERE id = ?', [etapa, p.id]);
+      await registrarEvento(conn, p.id, usuario.id, 'ETAPA_ORCAMENTO', {
+        detalhe: `${ROTULO_ETAPA[p.etapa_orcamento] ?? 'Em aberto'} → ${ROTULO_ETAPA[etapa] ?? 'Em aberto'}`,
+      });
+    }
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+  return { pedido: await obterPedido(usuario, id) };
 }
 
 export { HttpError, noEscopo };

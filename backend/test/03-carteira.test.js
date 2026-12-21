@@ -85,7 +85,7 @@ describe('Critério 3 — acesso por carteira', () => {
     const id = pedidoB.id;
     assert.equal((await api.api('GET', `/api/pedidos/${id}`, { token: tokA })).status, 404);
     assert.equal((await api.api('PUT', `/api/pedidos/${id}`, { token: tokA, body: pedidoValido(ids, { cliente_id: ids.cliB1 }) })).status, 404);
-    assert.equal((await api.api('DELETE', `/api/pedidos/${id}`, { token: tokA })).status, 403);
+    assert.equal((await api.api('DELETE', `/api/pedidos/${id}`, { token: tokA })).status, 404);
     assert.equal((await api.api('POST', `/api/pedidos/${id}/gerar-carga`, { token: tokA })).status, 404);
     assert.equal((await api.api('POST', `/api/pedidos/${id}/anexar-pdf`, { token: tokA, body: { fileName: 'a.pdf', contentBase64: Buffer.from('%PDF-1').toString('base64') } })).status, 404);
     const intacto = await api.api('GET', `/api/pedidos/${id}`, { token: tokB });

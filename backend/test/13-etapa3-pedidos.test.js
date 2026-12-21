@@ -303,7 +303,7 @@ describe('Etapa 3 — Carteira de Pedidos', () => {
     assert.equal((await req('GET', `/api/pedidos/${pA1.id}`, 'rep_b')).status, 404);
     assert.equal((await req('PUT', `/api/pedidos/${pA1.id}`, 'rep_b', pedidoValido(ids, { cliente_id: ids.cliA1 }))).status, 404);
     assert.equal((await req('POST', `/api/pedidos/${pA1.id}/cancelar`, 'rep_b', { motivo: 'cliente desistiu' })).status, 404);
-    assert.equal((await req('DELETE', `/api/pedidos/${pA1.id}`, 'rep_b')).status, 403); // exclusão é só do Admin
+    assert.equal((await req('DELETE', `/api/pedidos/${pA1.id}`, 'rep_b')).status, 404); // fora da carteira: nem vê, nem exclui
     assert.equal((await baixar(`/api/pedidos/${pA1.id}/pdf`, 'rep_b')).status, 404);
     const depois = (await req('GET', `/api/pedidos/${pA1.id}`, 'rep_a')).data.pedido;
     assert.equal(depois.status, 'PENDENTE_TXT');
@@ -426,5 +426,26 @@ describe('Etapa 3 — envio do documento por e-mail com PDF', () => {
     assert.equal(await contar('SELECT COUNT(*) n FROM pedido_emails'), antes);
     // Comercial da equipe também pode enviar
     assert.equal((await req('POST', `/api/pedidos/${ped.id}/email`, 'com', { destinatarios: ['com.copia@homolog.test'], chave_idempotencia: chave() })).status, 201);
+  });
+
+  test('Representante muda a etapa do orçamento e exclui o que ainda não saiu do CRM', async () => {
+    const orc = (await req('POST', '/api/pedidos', 'rep_a', pedidoValido(ids, { acao: 'orcamento', numero_interno: '', etapa_orcamento: 'PROPOSTA_ENVIADA', chave_idempotencia: chave(), itens: [{ produto_id: ids.p2, quantidade: 1 }] }))).data.pedido;
+    assert.equal(orc.etapa_orcamento, 'PROPOSTA_ENVIADA'); // situação escolhida no formulário, ao salvar
+    const editado = await req('PUT', `/api/pedidos/${orc.id}`, 'rep_a', pedidoValido(ids, { acao: 'orcamento', numero_interno: '', etapa_orcamento: 'AGUARDANDO_CLIENTE', itens: [{ produto_id: ids.p2, quantidade: 2 }] }));
+    assert.equal(editado.status, 200);
+    assert.equal(editado.data.pedido.etapa_orcamento, 'AGUARDANDO_CLIENTE');
+    const r = await req('POST', `/api/pedidos/${orc.id}/etapa`, 'rep_a', { etapa: 'NEGOCIANDO' });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.pedido.etapa_orcamento, 'NEGOCIANDO');
+    assert.equal((await req('POST', `/api/pedidos/${orc.id}/etapa`, 'rep_a', { etapa: 'QUALQUER' })).status, 400);
+    assert.equal((await req('POST', `/api/pedidos/${orc.id}/etapa`, 'rep_b', { etapa: 'FECHANDO' })).status, 404);
+    assert.equal((await req('POST', `/api/pedidos/${ped.id}/etapa`, 'rep_a', { etapa: 'FECHANDO' })).status, 409); // pedido não tem etapa
+    // Excluir: o dono exclui o orçamento em aberto; outra carteira não; documento que saiu do CRM não
+    assert.equal((await req('DELETE', `/api/pedidos/${orc.id}`, 'rep_b')).status, 404);
+    assert.equal((await req('DELETE', `/api/pedidos/${orc.id}`, 'rep_a')).status, 200);
+    assert.equal((await req('GET', `/api/pedidos/${orc.id}`, 'rep_a')).status, 404);
+    assert.equal(await contar("SELECT COUNT(*) n FROM cadastro_eventos WHERE entidade = 'pedido' AND acao = 'EXCLUIDO' AND entidade_id = ?", [String(orc.id)]), 1);
+    await sql("UPDATE pedidos SET status = 'ENVIADO_SAP' WHERE id = ?", [ped.id]);
+    assert.equal((await req('DELETE', `/api/pedidos/${ped.id}`, 'rep_a')).status, 409);
   });
 });

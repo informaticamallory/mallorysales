@@ -84,7 +84,7 @@ function AuthPage() {
         <form onSubmit={handleSubmit} className="space-y-3">
           <input
             required
-            placeholder="Login ou e-mail"
+            placeholder="E-mail ou login"
             autoComplete="username"
             value={login}
             onChange={(e) => setLogin(e.target.value)}

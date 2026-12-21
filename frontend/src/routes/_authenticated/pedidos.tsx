@@ -5,7 +5,7 @@ import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/clien
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
 import { aliquotaCbsIbs, aliquotaIpi, calcularImpostos, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
-import { fmtMoney, fmtDate, getPedidoStatus, hojeLocal } from "@/lib/format";
+import { ETAPAS_ORCAMENTO, fmtMoney, fmtDate, getPedidoStatus, hojeLocal, situacaoDoPedido } from "@/lib/format";
 import {
   dataHoraBr, ENVIO_LABEL, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
   type Avaliacao, type EmailDocumento, type FiltrosCarteira, type Ocorrencia, type Pedido, type PedidoCompleto, type Revalidacao,
@@ -73,6 +73,7 @@ type EditorState = {
     data_faturamento: string;
     data_entrega: string;
     validade_orcamento: string;
+    etapa_orcamento: string; // situação da negociação (só orçamento; "" = em aberto)
     observacao: string;
     observacao_interna: string;
     data_pedido?: string | null;
@@ -95,6 +96,8 @@ const pedidoNumero = (pedido: Partial<Pedido>) => (pedido.numero_interno ? `#${p
 const parseNumero = (valor: string) => Number(String(valor ?? "").replace(",", "."));
 const EDITAVEIS = ["RASCUNHO", "AGUARDANDO_APROVACAO", "REPROVADO", "PENDENTE_TXT", "ERRO_SAP", "ORCAMENTO"];
 const ENVIAVEIS = ["PENDENTE_TXT", "ERRO_SAP"];
+// Exclusão: só o que ainda não saiu do CRM (mesma regra do servidor).
+const EXCLUIVEIS = ["RASCUNHO", "REPROVADO", "ORCAMENTO", "AGUARDANDO_APROVACAO", "PENDENTE_TXT"];
 
 const filtroCls = "mt-1 block w-full rounded-md border border-slate-200 bg-white px-2 py-2 text-sm text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20";
 
@@ -111,10 +114,11 @@ function filtrosDaUrl(busca: Record<string, unknown> | undefined): FiltrosCartei
   return Object.keys(f).length ? (f as FiltrosCarteira) : null;
 }
 
-const FILTROS: { chave: string; label: string; status: string[] }[] = [
+// etapa: só para orçamento em aberto ("" = sem etapa, ainda em aberto).
+const FILTROS: { chave: string; label: string; status: string[]; etapa?: string }[] = [
   { chave: "todos", label: "Todos", status: [] },
   { chave: "rascunhos", label: "Rascunhos", status: ["RASCUNHO", "REPROVADO"] },
-  { chave: "orcamentos", label: "Orçamentos em aberto", status: ["ORCAMENTO"] },
+  ...ETAPAS_ORCAMENTO.map((e) => ({ chave: `orc-${e.key || "aberto"}`, label: e.key ? e.label : "Orçamentos em aberto", status: ["ORCAMENTO"], etapa: e.key as string })),
   { chave: "aprovacao", label: "Aguardando aprovação", status: ["AGUARDANDO_APROVACAO"] },
   { chave: "envio", label: "Aguardando envio", status: ["PENDENTE_TXT"] },
   { chave: "enviados", label: "Enviados ao SAP", status: ["TXT_GERADO", "ENVIADO_SAP"] },
@@ -130,7 +134,7 @@ function PedidosPage() {
   const [viewId, setViewId] = useState<number | null>(null);
   const [linhaAberta, setLinhaAberta] = useState<number | null>(null);
   // Botões de ação de um pedido: só ícones na coluna Ações (telas largas); com texto ao abrir pelo toque.
-  function acoesDoPedido(p: { id: number; status: unknown; envio_status?: string | null }, rotulo: boolean) {
+  function acoesDoPedido(p: Pedido, rotulo: boolean) {
     const status = String(p.status).toUpperCase();
     const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
     return (
@@ -140,10 +144,24 @@ function PedidosPage() {
         <ActionButton rotulo={rotulo} title={["RASCUNHO", "CANCELADO"].includes(status) ? "Rascunho e cancelado não são enviados por e-mail" : "Enviar por e-mail com PDF"} texto="E-mail" icon="ri-mail-send-line" disabled={["RASCUNHO", "CANCELADO"].includes(status)} onClick={() => setEmailId(p.id)} />
         <ActionButton rotulo={rotulo} title={EDITAVEIS.includes(status) && !incerto ? "Editar" : "Não pode ser editado"} texto="Editar" icon="ri-edit-line" disabled={!EDITAVEIS.includes(status) || incerto} onClick={() => openEdit(p.id)} />
         {ENVIAVEIS.includes(status) && !incerto && <ActionButton rotulo={rotulo} title="Abrir para enviar ao SAP" texto="Enviar ao SAP" icon="ri-send-plane-line" onClick={() => setViewId(p.id)} />}
+        <ActionButton rotulo={rotulo} danger texto="Excluir" icon="ri-delete-bin-line"
+          title={!EXCLUIVEIS.includes(status) ? `${situacaoDoPedido(p).label}: não pode ser excluído` : incerto ? "Envio ao SAP aguardando conferência: não pode ser excluído" : "Excluir"}
+          disabled={!EXCLUIVEIS.includes(status) || incerto} onClick={() => setExcluindo(p)} />
       </>
     );
   }
   const [isAdmin, setIsAdmin] = useState(false);
+  const [excluindo, setExcluindo] = useState<Pedido | null>(null);
+  const excluir = useMutation({
+    mutationFn: (id: number) => pedidosApi.excluir(id),
+    onSuccess: (_r, id) => { toast.success("Excluído"); setExcluindo(null); atualizarListas(id); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  // Situação na lista: só a etiqueta (a etapa do orçamento é escolhida dentro do orçamento).
+  function situacaoNaLista(p: Pedido) {
+    const st = situacaoDoPedido(p);
+    return <span className={`px-2.5 py-1 text-xs rounded-full font-medium ${st.color}`}>{st.label}</span>;
+  }
   const [filtro, setFiltro] = useState("todos");
   const [busca2, setBusca2] = useState<FiltrosCarteira>({});
   const [emailId, setEmailId] = useState<number | null>(null);
@@ -176,8 +194,10 @@ function PedidosPage() {
   const clientesDoGrupo = data.clientes.filter((c) => !busca2.grupo_id || (busca2.grupo_id === "sem" ? !c.grupo_id : String(c.grupo_id) === busca2.grupo_id));
   const pendentes = data.pedidos.filter((p) => String(p.status).toUpperCase() === "PENDENTE_TXT");
   const filtroAtual = FILTROS.find((f) => f.chave === filtro) ?? FILTROS[0];
-  const lista = data.pedidos.filter((p) => !filtroAtual.status.length || filtroAtual.status.includes(String(p.status).toUpperCase()));
-  const contagem = (f: (typeof FILTROS)[number]) => data.pedidos.filter((p) => !f.status.length || f.status.includes(String(p.status).toUpperCase())).length;
+  const noFiltro = (f: (typeof FILTROS)[number], p: { status: unknown; etapa_orcamento?: string | null }) =>
+    !f.status.length || (f.status.includes(String(p.status).toUpperCase()) && (f.etapa === undefined || (p.etapa_orcamento ?? "") === f.etapa));
+  const lista = data.pedidos.filter((p) => noFiltro(filtroAtual, p));
+  const contagem = (f: (typeof FILTROS)[number]) => data.pedidos.filter((p) => noFiltro(f, p)).length;
 
   const novoEditor = (modo: "pedido" | "orcamento", clienteId: number | null = null): EditorState => ({
     modo,
@@ -192,6 +212,7 @@ function PedidosPage() {
       data_faturamento: hojeLocal(),
       data_entrega: "",
       validade_orcamento: "",
+      etapa_orcamento: "",
       observacao: "",
       observacao_interna: "",
     },
@@ -286,7 +307,7 @@ function PedidosPage() {
       pedido: {
         numero_interno: pl.numero_interno ?? "", cliente_id: pl.cliente_id, condicao_pagamento: pl.condicao_pagamento ?? "",
         tipo_pedido: pl.tipo_pedido ?? "", tipo_frete: pl.tipo_frete ?? "CIF", data_faturamento: pl.data_faturamento ?? "",
-        data_entrega: pl.data_entrega ?? "", validade_orcamento: pl.validade_orcamento ?? "", observacao: pl.observacao ?? "",
+        data_entrega: pl.data_entrega ?? "", validade_orcamento: pl.validade_orcamento ?? "", etapa_orcamento: "", observacao: pl.observacao ?? "",
         observacao_interna: pl.observacao_interna ?? "",
       },
       itens: Object.fromEntries(pl.itens.map((i) => {
@@ -368,6 +389,7 @@ function PedidosPage() {
         data_faturamento: (p.data_faturamento ?? "").slice(0, 10),
         data_entrega: (p.data_entrega ?? "").slice(0, 10),
         validade_orcamento: (p.validade_orcamento ?? "").slice(0, 10),
+        etapa_orcamento: p.etapa_orcamento ?? "",
         observacao: p.observacao ?? p.observacoes ?? "",
         observacao_interna: p.observacao_interna ?? "",
         data_pedido: p.data_pedido,
@@ -582,7 +604,7 @@ function PedidosPage() {
                   <div className="mt-1 break-words">{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</div>
                   {local && <div className="text-xs text-muted-foreground">{local}</div>}
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <span className={`rounded-full px-2.5 py-1 font-medium ${st.color}`}>{st.label}</span>
+                    <span className={`rounded-full px-2.5 py-1 font-medium ${situacaoDoPedido(p).color}`}>{situacaoDoPedido(p).label}</span>
                     {incerto && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">envio incerto</span>}
                     <span>{fmtDate(String(p.created_at ?? "").slice(0, 10))}</span>
                     <span>· {p.vendedor_nome ?? p.vendedor ?? "—"}</span>
@@ -639,7 +661,7 @@ function PedidosPage() {
                     <td className="px-4 py-3 text-muted-foreground">{p.vendedor_nome ?? p.vendedor ?? "—"}</td>
                     <td className="px-4 py-3 text-muted-foreground">{fmtDate(String(p.created_at ?? "").slice(0, 10))}</td>
                     <td className="px-4 py-3">
-                      <span className={`px-2.5 py-1 text-xs rounded-full font-medium ${st.color}`}>{st.label}</span>
+                      {situacaoNaLista(p)}
                       {incerto && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800" title="Envio aguardando conferência do administrador">envio incerto</span>}
                       {status === "ERRO_SAP" && p.erro_mensagem && <span className="mt-1 block max-w-xs truncate text-xs text-rose-700" title={p.erro_mensagem}>{p.erro_mensagem}</span>}
                     </td>
@@ -674,6 +696,15 @@ function PedidosPage() {
           onEditarNovo={(p) => { setViewId(null); setEditor(editorDePedido(p)); }}
           atualizar={atualizarListas}
         />
+      )}
+
+      {excluindo && (
+        <MiniModal titulo={`Excluir ${excluindo.pedido_orcamento ? "o orçamento" : "o pedido"} ${pedidoNumero(excluindo)}?`} perigo rotuloConfirmar="Excluir"
+          onClose={() => setExcluindo(null)} desabilitado={excluir.isPending} onConfirmar={() => excluir.mutate(excluindo.id)}>
+          <p className="text-sm text-muted-foreground">
+            {excluindo.cliente_nome ?? "—"} · {fmtMoney(excluindo.total)}. {excluindo.pedido_orcamento ? "O orçamento" : "O pedido"} e os itens são apagados e não dá para desfazer.
+          </p>
+        </MiniModal>
       )}
 
       {emailId != null && <EmailDocumentoModal pedidoId={emailId} onClose={() => setEmailId(null)} atualizar={atualizarListas} />}
@@ -895,7 +926,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
   }
 
   const p = pedido;
-  const status = getPedidoStatus(p.status);
+  const status = situacaoDoPedido(p);
   const orc = Boolean(p.pedido_orcamento);
   const ocorrencias = p.regras_resultado?.ocorrencias ?? [];
   const ultimoEnvio = p.envios[0];
@@ -1161,7 +1192,7 @@ function Botao({ children, onClick, icone, primario = false, disabled = false }:
   );
 }
 
-function MiniModal({ titulo, children, onClose, onConfirmar, desabilitado, aviso }: { titulo: string; children: React.ReactNode; onClose: () => void; onConfirmar: () => void; desabilitado: boolean; aviso?: string }) {
+function MiniModal({ titulo, children, onClose, onConfirmar, desabilitado, aviso, perigo = false, rotuloConfirmar = "Confirmar" }: { titulo: string; children: React.ReactNode; onClose: () => void; onConfirmar: () => void; desabilitado: boolean; aviso?: string; perigo?: boolean; rotuloConfirmar?: string }) {
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-label={titulo}>
       <div className="w-full max-w-md rounded-lg bg-card p-5 shadow-xl">
@@ -1170,7 +1201,7 @@ function MiniModal({ titulo, children, onClose, onConfirmar, desabilitado, aviso
         {aviso && <p className="mt-2 text-xs text-muted-foreground">{aviso}</p>}
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-md border border-slate-200 px-4 py-2 text-sm">Voltar</button>
-          <button type="button" onClick={onConfirmar} disabled={desabilitado} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Confirmar</button>
+          <button type="button" onClick={onConfirmar} disabled={desabilitado} className={`rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${perigo ? "bg-rose-600 hover:bg-rose-700" : "bg-primary"}`}>{rotuloConfirmar}</button>
         </div>
       </div>
     </div>
@@ -1225,6 +1256,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
   const [codigoBusca, setCodigoBusca] = useState("");
   const colunasItens = useColunasItens();
   const grid = colunasDoGrid(colunasItens.visiveis); // ordem da planilha do pedido, com as faixas de grupo
+  const [impostosAbertos, setImpostosAbertos] = useState<Set<number>>(() => new Set()); // celular: cartões com impostos abertos
   const totalColunas = grid.colunas.length;
   const [clienteOpen, setClienteOpen] = useState(false);
   const [clienteBusca, setClienteBusca] = useState(() => {
@@ -1375,7 +1407,60 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
   const problemas = opcoes?.problemas ?? [];
   const errosItens = linhas.filter((l) => l.erro);
   const itensValidos = linhas.filter((l) => l.quantidadeNum > 0 && !l.erro);
+
+  // Dados de um produto no grid (tabela no computador/tablet, cartão no celular).
   const dataBrCurta = (d: string) => d.slice(0, 10).split("-").reverse().join("/");
+  function dadosItem(produto: ProdutoTabela) {
+    const item = itens[produto.id];
+    const linha = linhas.find((l) => l.produto_id === produto.id);
+    const quantidade = item?.quantidade ?? "0";
+    const preco = item?.preco_unitario ?? String(produto.preco_base);
+    const subtotal = parseNumero(quantidade) > 0 ? parseNumero(quantidade) * parseNumero(preco) : 0;
+    // Estimativa conforme a planilha de cálculo (CBS/IBS e IPI cadastrados no Admin; ICMS 12% fixo; Manaus Fab sem CBS/IBS).
+    const dataFat = pedido.data_faturamento || hojeLocal();
+    const imp = calcularImpostos(subtotal, aliquotaCbsIbs(opcoes?.aliquotasCbsIbs, produto.ncm_codigo, dataFat), aliquotaIpi(opcoes?.aliquotasIpi, produto.ncm_codigo, dataFat), pedido.tipo_pedido);
+    const pct = (v: number) => `${v.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}%`;
+    const din = (v: number | null) => (v == null ? "—" : fmtMoney(Math.round(v * 100) / 100));
+    const celula = (chave: string) => {
+      switch (chave) {
+        case "ncm": return produto.ncm_codigo ?? "—";
+        case "preco_tabela": return produto.tabela_origem
+          ? <span title={`Preço da tabela ${produto.tabela_origem}${produto.preco_inicio ? `, vigente de ${dataBrCurta(produto.preco_inicio)} a ${produto.preco_fim ? dataBrCurta(produto.preco_fim) : "sem fim"}` : ""}`}>{fmtMoney(produto.preco_base)}</span>
+          : fmtMoney(produto.preco_base);
+        case "desc_max": return `${produto.desconto_max_pct}%`;
+        case "bc_cbs": return imp.aliqCbs == null ? "—" : fmtMoney(subtotal);
+        case "aliq_cbs": return imp.aliqCbs == null ? "—" : pct(imp.aliqCbs);
+        case "valor_cbs": return din(imp.valorCbs);
+        case "bc_icms": return din(imp.bcIcms);
+        case "aliq_icms": return pct(imp.aliqIcms);
+        case "valor_icms": return din(imp.valorIcms);
+        case "bc_ipi": return din(imp.bcIpi);
+        case "aliq_ipi": return pct(imp.aliqIpi);
+        case "valor_ipi": return din(imp.valorIpi);
+        case "total_impostos": return din(imp.totalComImpostos);
+        default: return "—";
+      }
+    };
+    return { linha, quantidade, preco, subtotal, celula };
+  }
+  type DadosItem = ReturnType<typeof dadosItem>;
+
+  // o 0 some ao tocar e fica só o que for digitado; saindo vazio, volta o 0
+  const campoQuantidade = (produto: ProdutoTabela, d: DadosItem, largura: string) => (
+    <input type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" aria-label={`Quantidade de ${produto.descricao}`} value={d.quantidade}
+      onFocus={() => { if (parseNumero(d.quantidade) === 0) atualizarItem(produto, { quantidade: "" }); }}
+      onBlur={(e) => { if (e.target.value.trim() === "") atualizarItem(produto, { quantidade: "0" }); }}
+      onChange={(e) => atualizarItem(produto, { quantidade: e.target.value.replace(/\D/g, "") })}
+      className={`${largura} px-3 py-2 rounded-md border border-slate-200 bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/60`} />
+  );
+  // ao tocar, o preço inteiro fica selecionado: digitar substitui; sem mexer, fica o da tabela
+  const campoPreco = (produto: ProdutoTabela, d: DadosItem, largura: string) => (
+    <input type="text" inputMode="decimal" autoComplete="off" aria-label={`Preço unitário de ${produto.descricao}`} value={d.preco}
+      onFocus={(e) => { const el = e.currentTarget; setTimeout(() => el.select(), 0); }}
+      onBlur={(e) => { if (e.target.value.trim() === "") atualizarItem(produto, { preco_unitario: String(produto.preco_base) }); }}
+      onChange={(e) => atualizarItem(produto, { preco_unitario: e.target.value.replace(/[^\d.,]/g, "") })}
+      className={`${largura} px-3 py-2 rounded-md border bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 ${d.linha?.erro ? "border-rose-400" : d.linha?.alerta ? "border-amber-400" : "border-slate-200 focus:border-primary/60"}`} />
+  );
 
   // Avaliação das regras no servidor enquanto edita (sem gravar), com pequena espera.
   const corpoAvaliacao = useMemo(() => JSON.stringify({
@@ -1491,6 +1576,9 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             />
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+            <label><span className="text-sm font-medium text-muted-foreground">Representante</span>
+              <input value={opcoes?.vendedor?.rotulo ?? (pedido.cliente_id ? "—" : "Selecione o cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
+            </label>
             <label><span className="text-sm font-medium text-muted-foreground">{orcamento ? "Nº do orçamento (opcional)" : "Nº do pedido"}</span>
               <input value={pedido.numero_interno} maxLength={12} onChange={(e) => setPedido({ numero_interno: e.target.value })} placeholder={orcamento ? "Opcional" : "Obrigatório para confirmar"} className={inputCls} />
             </label>
@@ -1530,9 +1618,6 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                 </div>
               )}
             </label>
-            <label><span className="text-sm font-medium text-muted-foreground">Representante</span>
-              <input value={opcoes?.vendedor?.rotulo ?? (pedido.cliente_id ? "—" : "Selecione o cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
-            </label>
             <label><span className="text-sm font-medium text-muted-foreground">Tabela de Preço</span>
               <input value={opcoes?.tabela?.nome ?? (pedido.cliente_id ? "—" : "Selecione o cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
             </label>
@@ -1569,6 +1654,14 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             <label><span className="text-sm font-medium text-muted-foreground">Data de Entrega</span>
               <input type="date" max="9999-12-31" value={pedido.data_entrega} onChange={(e) => setPedido({ data_entrega: e.target.value })} className={inputCls} />
             </label>
+            {orcamento && (
+              <label><span className="text-sm font-medium text-muted-foreground">Situação (opcional)</span>
+                <select value={pedido.etapa_orcamento} onChange={(e) => setPedido({ etapa_orcamento: e.target.value })} className={inputCls}>
+                  <option value="">—</option>
+                  {ETAPAS_ORCAMENTO.filter((e) => e.key).map((e) => <option key={e.key} value={e.key}>{e.label}</option>)}
+                </select>
+              </label>
+            )}
             {orcamento && (
               <label><span className="text-sm font-medium text-muted-foreground">Validade do orçamento</span>
                 <input type="date" max="9999-12-31" value={pedido.validade_orcamento} onChange={(e) => setPedido({ validade_orcamento: e.target.value })} className={inputCls} />
@@ -1619,7 +1712,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
               <BotaoColunas visiveis={colunasItens.visiveis} alternar={colunasItens.alternar} restaurar={colunasItens.restaurar} />
               <BotaoInfoImpostos />
             </div>
-            <div className="border border-slate-200/80 rounded-lg overflow-x-auto">
+            <div className="hidden border border-slate-200/80 rounded-lg overflow-x-auto md:block">
               <table className="w-full min-w-[860px] text-sm">
                 <thead className="bg-slate-50/80 text-slate-500">
                   <tr className="text-xs">
@@ -1639,70 +1732,86 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                   {!opcoes && <tr><td colSpan={totalColunas} className="px-4 py-6 text-muted-foreground">{pedido.cliente_id ? "Carregando produtos da tabela do cliente..." : "Selecione o cliente para listar os produtos da tabela de preço dele."}</td></tr>}
                   {opcoes && produtosVisiveis.length === 0 && <tr><td colSpan={totalColunas} className="px-4 py-6 text-muted-foreground">Nenhum produto encontrado para esse filtro.</td></tr>}
                   {produtosVisiveis.map((produto) => {
-                    const item = itens[produto.id];
-                    const linha = linhas.find((l) => l.produto_id === produto.id);
-                    const quantidade = item?.quantidade ?? "0";
-                    const preco = item?.preco_unitario ?? String(produto.preco_base);
-                    const subtotal = parseNumero(quantidade) > 0 ? parseNumero(quantidade) * parseNumero(preco) : 0;
-                    // Estimativa conforme a planilha de cálculo (CBS/IBS e IPI cadastrados no Admin; ICMS 12% fixo; Manaus Fab sem CBS/IBS).
-                    const dataFat = pedido.data_faturamento || hojeLocal();
-                    const imp = calcularImpostos(subtotal, aliquotaCbsIbs(opcoes?.aliquotasCbsIbs, produto.ncm_codigo, dataFat), aliquotaIpi(opcoes?.aliquotasIpi, produto.ncm_codigo, dataFat), pedido.tipo_pedido);
-                    const pct = (v: number) => `${v.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}%`;
-                    const din = (v: number | null) => (v == null ? "—" : fmtMoney(Math.round(v * 100) / 100));
-                    const celula = (chave: string) => {
-                      switch (chave) {
-                        case "ncm": return produto.ncm_codigo ?? "—";
-                        case "preco_tabela": return produto.tabela_origem
-                          ? <span title={`Preço da tabela ${produto.tabela_origem}${produto.preco_inicio ? `, vigente de ${dataBrCurta(produto.preco_inicio)} a ${produto.preco_fim ? dataBrCurta(produto.preco_fim) : "sem fim"}` : ""}`}>{fmtMoney(produto.preco_base)}</span>
-                          : fmtMoney(produto.preco_base);
-                        case "desc_max": return `${produto.desconto_max_pct}%`;
-                        case "bc_cbs": return imp.aliqCbs == null ? "—" : fmtMoney(subtotal);
-                        case "aliq_cbs": return imp.aliqCbs == null ? "—" : pct(imp.aliqCbs);
-                        case "valor_cbs": return din(imp.valorCbs);
-                        case "bc_icms": return din(imp.bcIcms);
-                        case "aliq_icms": return pct(imp.aliqIcms);
-                        case "valor_icms": return din(imp.valorIcms);
-                        case "bc_ipi": return din(imp.bcIpi);
-                        case "aliq_ipi": return pct(imp.aliqIpi);
-                        case "valor_ipi": return din(imp.valorIpi);
-                        case "total_impostos": return din(imp.totalComImpostos);
-                        default: return "—";
-                      }
-                    };
-                    const td = (chave: string) => <td key={chave} className={`whitespace-nowrap px-4 py-3 text-right ${["desc_max", "ncm"].includes(chave) ? "text-muted-foreground" : ""}`}>{celula(chave)}</td>;
+                    const d = dadosItem(produto);
+                    const td = (chave: string) => <td key={chave} className={`whitespace-nowrap px-4 py-3 text-right ${["desc_max", "ncm"].includes(chave) ? "text-muted-foreground" : ""}`}>{d.celula(chave)}</td>;
                     const fixas: Record<string, React.ReactNode> = {
                       produto: (
                         <td key="produto" className="px-4 py-3">
                           <div className="font-semibold">{produto.descricao}</div>
                           <div className="text-xs text-muted-foreground">SAP: {produto.codigo_sap ?? "—"} · {produto.unidade}</div>
-                          {linha?.erro && <div className="text-xs font-medium text-rose-700">{linha.erro}</div>}
-                          {linha?.alerta && <div className="text-xs font-medium text-amber-800">{linha.alerta}</div>}
+                          {d.linha?.erro && <div className="text-xs font-medium text-rose-700">{d.linha.erro}</div>}
+                          {d.linha?.alerta && <div className="text-xs font-medium text-amber-800">{d.linha.alerta}</div>}
                         </td>
                       ),
-                      qtd: (
-                        <td key="qtd" className="px-4 py-3 text-right"><input type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" aria-label={`Quantidade de ${produto.descricao}`} value={quantidade}
-                          // o 0 some ao tocar e fica só o que for digitado; saindo vazio, volta o 0
-                          onFocus={() => { if (parseNumero(quantidade) === 0) atualizarItem(produto, { quantidade: "" }); }}
-                          onBlur={(e) => { if (e.target.value.trim() === "") atualizarItem(produto, { quantidade: "0" }); }}
-                          onChange={(e) => atualizarItem(produto, { quantidade: e.target.value.replace(/\D/g, "") })} className="w-24 px-3 py-2 rounded-md border border-slate-200 bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/60" /></td>
-                      ),
-                      preco_unit: (
-                        <td key="preco_unit" className="px-4 py-3 text-right"><input type="text" inputMode="decimal" autoComplete="off" aria-label={`Preço unitário de ${produto.descricao}`} value={preco}
-                          // ao tocar, o preço inteiro fica selecionado: digitar substitui; sem mexer, fica o da tabela
-                          onFocus={(e) => { const el = e.currentTarget; setTimeout(() => el.select(), 0); }}
-                          onBlur={(e) => { if (e.target.value.trim() === "") atualizarItem(produto, { preco_unitario: String(produto.preco_base) }); }}
-                          onChange={(e) => atualizarItem(produto, { preco_unitario: e.target.value.replace(/[^\d.,]/g, "") })} className={`w-28 px-3 py-2 rounded-md border bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 ${linha?.erro ? "border-rose-400" : linha?.alerta ? "border-amber-400" : "border-slate-200 focus:border-primary/60"}`} /></td>
-                      ),
-                      total: <td key="total" className="px-4 py-3 text-right font-semibold">{fmtMoney(subtotal)}</td>,
+                      qtd: <td key="qtd" className="px-4 py-3 text-right">{campoQuantidade(produto, d, "w-24")}</td>,
+                      preco_unit: <td key="preco_unit" className="px-4 py-3 text-right">{campoPreco(produto, d, "w-28")}</td>,
+                      total: <td key="total" className="px-4 py-3 text-right font-semibold">{fmtMoney(d.subtotal)}</td>,
                     };
                     return (
-                      <tr key={produto.id} className={`border-t border-slate-100 transition-colors ${linha?.erro ? "bg-rose-50/70" : linha?.alerta ? "bg-amber-50/70" : "hover:bg-slate-50/60"}`}>
+                      <tr key={produto.id} className={`border-t border-slate-100 transition-colors ${d.linha?.erro ? "bg-rose-50/70" : d.linha?.alerta ? "bg-amber-50/70" : "hover:bg-slate-50/60"}`}>
                         {grid.colunas.map((c) => fixas[c.chave] ?? td(c.chave))}
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
+            </div>
+
+            {/* Celular: um cartão por produto (sem rolagem lateral); impostos abrem ao tocar. */}
+            <div className="space-y-2 md:hidden">
+              {!opcoes && <p className="rounded-lg border border-slate-200/80 px-4 py-6 text-sm text-muted-foreground">{pedido.cliente_id ? "Carregando produtos da tabela do cliente..." : "Selecione o cliente para listar os produtos da tabela de preço dele."}</p>}
+              {opcoes && produtosVisiveis.length === 0 && <p className="rounded-lg border border-slate-200/80 px-4 py-6 text-sm text-muted-foreground">Nenhum produto encontrado para esse filtro.</p>}
+              {produtosVisiveis.map((produto) => {
+                const d = dadosItem(produto);
+                const visivel = (chave: string) => grid.colunas.some((c) => c.chave === chave);
+                const resumo = [
+                  visivel("ncm") ? `NCM ${produto.ncm_codigo ?? "—"}` : null,
+                  visivel("preco_tabela") ? `Tabela ${fmtMoney(produto.preco_base)}` : null,
+                  visivel("desc_max") ? `Desc. máx. ${produto.desconto_max_pct}%` : null,
+                ].filter(Boolean).join(" · ");
+                const impostos = grid.faixas.filter((f) => ["cbs", "icms", "ipi", "total"].includes(f.faixa))
+                  .map((f) => ({ faixa: f.faixa, colunas: grid.colunas.filter((c) => c.faixa === f.faixa) }));
+                const aberto = impostosAbertos.has(produto.id);
+                return (
+                  <div key={produto.id} className={`rounded-xl border p-3 ${d.linha?.erro ? "border-rose-300 bg-rose-50/70" : d.linha?.alerta ? "border-amber-300 bg-amber-50/70" : "border-slate-200/80"}`}>
+                    <div className="font-semibold leading-snug">{produto.descricao}</div>
+                    <div className="text-xs text-muted-foreground">SAP: {produto.codigo_sap ?? "—"} · {produto.unidade}</div>
+                    {d.linha?.erro && <div className="mt-1 text-xs font-medium text-rose-700">{d.linha.erro}</div>}
+                    {d.linha?.alerta && <div className="mt-1 text-xs font-medium text-amber-800">{d.linha.alerta}</div>}
+                    <div className="mt-2 grid grid-cols-[3fr_4fr_5fr] gap-2">
+                      <label className="block min-w-0"><span className="mb-1 block text-xs text-muted-foreground">Qtd</span>{campoQuantidade(produto, d, "w-full")}</label>
+                      <label className="block min-w-0"><span className="mb-1 block text-xs text-muted-foreground">Preço unit.</span>{campoPreco(produto, d, "w-full")}</label>
+                      <div className="min-w-0"><span className="mb-1 block text-xs text-muted-foreground">Valor total</span>
+                        <div className={`flex min-h-[38px] items-center justify-end rounded-md border border-slate-200 bg-slate-50 px-1.5 py-1 text-right font-semibold leading-tight tabular-nums ${fmtMoney(d.subtotal).length > 11 ? "text-xs" : "text-sm"}`}>{fmtMoney(d.subtotal)}</div>
+                      </div>
+                    </div>
+                    {resumo && <div className="mt-2 text-xs text-muted-foreground">{resumo}</div>}
+                    {impostos.length > 0 && (
+                      <div className="mt-2 border-t border-slate-200/80 pt-2">
+                        <button type="button" aria-expanded={aberto} className="flex min-h-8 items-center gap-1 text-xs font-medium text-primary-700"
+                          onClick={() => setImpostosAbertos((s) => { const n = new Set(s); if (n.has(produto.id)) n.delete(produto.id); else n.add(produto.id); return n; })}>
+                          <i className={aberto ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} />{aberto ? "Ocultar impostos" : "Ver impostos"}
+                        </button>
+                        {aberto && (
+                          <div className="mt-1 space-y-2 text-xs">
+                            {impostos.map((g) => (
+                              <div key={g.faixa}>
+                                <p className={`mb-0.5 inline-block rounded px-1.5 py-0.5 font-semibold ${FAIXAS[g.faixa].cor}`}>{FAIXAS[g.faixa].rotulo}</p>
+                                {g.colunas.map((c) => (
+                                  <div key={c.chave} className="flex justify-between gap-2 py-0.5">
+                                    <span className="text-muted-foreground">{c.chave === "total_impostos" ? "Valor bruto" : c.rotulo.replace(/ (CBS\/IBS|ICMS|IPI)$/, "")}</span>
+                                    <span className="tabular-nums">{d.celula(c.chave)}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             {linhas.length > 0 && (

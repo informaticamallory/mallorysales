@@ -20,7 +20,7 @@ export const Route = createFileRoute("/_authenticated/admin")({
 // Etapa 1: cadastros exclusivos do Admin. A tela só organiza; quem garante o acesso é o servidor
 // (todas as rotas /api/admin/* e /api/users exigem o perfil Admin).
 const ABAS = [
-  { chave: "representantes", label: "Representantes (LANDIX)", curto: "Representantes", icone: "ri-team-line" },
+  { chave: "representantes", label: "Representantes", curto: "Representantes", icone: "ri-team-line" },
   { chave: "perfis", label: "Perfis e áreas", icone: "ri-shield-user-line" },
   { chave: "produtos", label: "Produtos (+ NCM)", curto: "Produtos", icone: "ri-box-3-line" },
   { chave: "precos", label: "Preços", icone: "ri-price-tag-3-line" },

@@ -58,6 +58,7 @@ export type Pedido = {
   tipo_frete: string | null;
   tabela_preco: string | null;
   pedido_orcamento: boolean | number | null;
+  etapa_orcamento?: string | null;
   observacao?: string | null;
   observacoes?: string | null;
   observacao_interna?: string | null;
@@ -151,6 +152,8 @@ export const pedidosApi = {
   converter: (id: number) => post<{ pedido: PedidoCompleto; repetido: boolean }>(`/api/pedidos/${id}/converter`),
   repetir: (id: number, chave: string) => post<{ pedido: PedidoCompleto; repetido: boolean }>(`/api/pedidos/${id}/repetir`, { chave_idempotencia: chave }),
   repetirUltimo: (clienteId: number, chave: string) => post<{ pedido: PedidoCompleto; repetido: boolean }>(`/api/clientes/${clienteId}/repetir-ultimo-pedido`, { chave_idempotencia: chave }),
+  excluir: (id: number) => apiFetch<{ ok: boolean }>(`/api/pedidos/${id}`, { method: "DELETE" }),
+  etapa: (id: number, etapa: string) => post<{ pedido: PedidoCompleto }>(`/api/pedidos/${id}/etapa`, { etapa }),
   cancelar: (id: number, motivo: string) => post<{ pedido: PedidoCompleto }>(`/api/pedidos/${id}/cancelar`, { motivo }),
   solicitarAprovacao: (id: number, justificativa: string) => post<{ pedido: PedidoCompleto }>(`/api/pedidos/${id}/solicitar-aprovacao`, { justificativa }),
   decidir: (id: number, decisao: "aprovar" | "reprovar", versao: number, motivo: string) => post<{ pedido: PedidoCompleto }>(`/api/pedidos/${id}/${decisao}`, { versao, motivo }),

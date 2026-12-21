@@ -59,6 +59,11 @@ function dadosUsuario(body, { exigirSenha }) {
     if (!dados.nome) throw badRequest('Informe o nome.');
   }
   if (body.email !== undefined) dados.email = texto(body.email) || null;
+  // Dados da representação: nome da pessoa (o "nome" é o da empresa), telefone/WhatsApp e UF/região.
+  for (const [chave, coluna, max] of [['nomeContato', 'nome_contato', 150], ['telefone', 'telefone', 255], ['ufRegiao', 'uf_regiao', 120]]) {
+    const v = campo(body, chave, coluna);
+    if (v !== undefined) dados[coluna] = texto(v).slice(0, max) || null;
+  }
   const codigo = campo(body, 'codigoRepresentanteSap', 'codigo_representante_sap');
   if (codigo !== undefined) dados.codigo_representante_sap = texto(codigo) || null;
   const landix = campo(body, 'referenciaLandix', 'referencia_landix');
@@ -161,10 +166,11 @@ export async function criarUsuario(body, usuarioLogado = null) {
   await resolverPerfilAcesso(dados);
   await validarGerente(dados);
   const [result] = await gravar(
-    `INSERT INTO usuarios (login, senha_hash, codigo_representante_sap, referencia_landix, nome, email, perfil, perfil_acesso_id, ativo, gerente_id, trocar_senha)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO usuarios (login, senha_hash, codigo_representante_sap, referencia_landix, nome, email, nome_contato, telefone, uf_regiao,
+       perfil, perfil_acesso_id, ativo, gerente_id, trocar_senha)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [dados.login, await hashSenha(dados.senha), dados.codigo_representante_sap ?? null, dados.referencia_landix ?? null, dados.nome,
-      dados.email ?? null, dados.perfil ?? 'VENDEDOR', dados.perfil_acesso_id ?? null, dados.ativo ?? 1, dados.gerente_id ?? null, dados.trocar_senha ?? 0],
+      dados.email ?? null, dados.nome_contato ?? null, dados.telefone ?? null, dados.uf_regiao ?? null, dados.perfil ?? 'VENDEDOR', dados.perfil_acesso_id ?? null, dados.ativo ?? 1, dados.gerente_id ?? null, dados.trocar_senha ?? 0],
   );
   await gravarAreas(result.insertId, dados.areaIds, usuarioLogado);
   const [[row]] = await getPool().query('SELECT * FROM usuarios WHERE id = ?', [result.insertId]);
@@ -183,7 +189,7 @@ export async function atualizarUsuario(id, body, usuarioLogado) {
   await validarGerente(dados, id);
   const colunas = [];
   const params = [];
-  for (const campo of ['login', 'nome', 'email', 'codigo_representante_sap', 'referencia_landix', 'perfil', 'perfil_acesso_id', 'ativo', 'gerente_id']) {
+  for (const campo of ['login', 'nome', 'email', 'nome_contato', 'telefone', 'uf_regiao', 'codigo_representante_sap', 'referencia_landix', 'perfil', 'perfil_acesso_id', 'ativo', 'gerente_id']) {
     if (dados[campo] !== undefined) {
       colunas.push(`${campo} = ?`);
       params.push(dados[campo]);

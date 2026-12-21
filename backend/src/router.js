@@ -226,6 +226,8 @@ rota('POST', '/api/clientes/(?<id>\\d+)/repetir-ultimo-pedido', async ({ usuario
   const r = await pedidos.repetirUltimoPedido(usuario, params.id, body);
   return [r.repetido ? 200 : 201, r];
 }, { comBody: true });
+rota('POST', '/api/pedidos/(?<id>\\d+)/etapa', async ({ usuario, params, body }) =>
+  [200, await pedidos.alterarEtapaOrcamento(usuario, params.id, body)], { comBody: true });
 rota('POST', '/api/pedidos/(?<id>\\d+)/cancelar', async ({ usuario, params, body }) =>
   [200, await pedidos.cancelarPedido(usuario, params.id, body)], { comBody: true });
 rota('GET', '/api/pedidos/(?<id>\\d+)/pdf', async ({ usuario, params }) => [200, await anexos.pdfPedido(usuario, params.id)]);
