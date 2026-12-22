@@ -5,6 +5,7 @@ import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/clien
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
 import { aliquotaCbsIbs, aliquotaIpi, calcularImpostos, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
+import { DadosPrincipais, PanoramaPedido } from "@/components/panorama";
 import { ETAPAS_ORCAMENTO, fmtMoney, fmtDate, getPedidoStatus, hojeLocal, situacaoDoPedido } from "@/lib/format";
 import {
   dataHoraBr, ENVIO_LABEL, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
@@ -946,6 +947,10 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
   if (orc) dados.push(["Validade", fmtDate(p.validade_orcamento)]);
   if (p.orcamento_origem) dados.push(["Origem", <button key="o" type="button" className="text-primary-700 underline" onClick={() => onAbrir(p.orcamento_origem!.id)}>Orçamento #{p.orcamento_origem.numero_interno ?? p.orcamento_origem.id}</button>]);
   if (p.pedido_convertido_id) dados.push(["Pedido gerado", <button key="g" type="button" className="text-primary-700 underline" onClick={() => onAbrir(p.pedido_convertido_id!)}>Abrir pedido</button>]);
+  // Em cima, o principal (o resto em "Ver todos os dados"); logo abaixo, o panorama com gráficos.
+  const ordemPrincipais = ["Cliente", orc ? "Orçamento" : "Pedido", "Situação no CRM", "Número SAP", "Representante", "Condição de pagamento", "Faturamento / Entrega", "Validade", "Origem", "Pedido gerado"];
+  const principais = ordemPrincipais.flatMap((r) => dados.filter(([l]) => l === r));
+  const demais = dados.filter(([l]) => !ordemPrincipais.includes(l));
   const observacao = p.observacao ?? p.observacoes;
   const aprovacaoPendente = p.aprovacoes.find((a) => a.status === "PENDENTE");
   const precisaAprovacao = p.regras_resultado?.situacao === "REQUER_APROVACAO";
@@ -1037,14 +1042,8 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
         )}
         {p.revalidacao && p.status === "RASCUNHO" && <RevalidacaoPainel revalidacao={p.revalidacao} />}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {dados.map(([label, value]) => (
-            <div key={label} className="rounded-md border border-slate-200/80 bg-slate-50/60 p-3">
-              <p className="text-xs font-medium uppercase text-muted-foreground">{label}</p>
-              <p className="mt-1 font-semibold">{value}</p>
-            </div>
-          ))}
-        </div>
+        <DadosPrincipais principais={principais} demais={demais} />
+        <PanoramaPedido p={p} nome={`${orc ? "Orçamento" : "Pedido"} ${pedidoNumero(p)}`} situacao={status.label} />
         {(observacao || p.observacao_interna) && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {p.observacao_interna && (

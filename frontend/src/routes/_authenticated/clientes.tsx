@@ -11,6 +11,7 @@ import { arquivoParaBase64, novaChave, pedidosApi, TAMANHO_MAX_ANEXO } from "@/l
 import { SeloCadastro } from "@/components/cadastro-situacao";
 import { ImportarPlanilha } from "@/components/admin/importar-representantes";
 import { adminApi } from "@/lib/admin";
+import { DadosPrincipais, PanoramaCliente, type Dado } from "@/components/panorama";
 
 export const Route = createFileRoute("/_authenticated/clientes")({
   head: () => ({ meta: [{ title: "Clientes — CRM" }] }),
@@ -537,14 +538,17 @@ function ClienteViewModal({ cliente, onClose, onEdit }: { cliente: Cliente; onCl
     setTimeout(onClose, 300); // Matches the 300ms transition duration
   };
 
-  const rows = [
+  // Em cima, só o principal; o resto abre em "Ver todos os dados". Embaixo, o panorama (gráficos).
+  const principais: Dado[] = [
     ["Razão Social", cliente.razao_social ?? cliente.nome ?? "—"],
     ["Nome Fantasia", cliente.nome_fantasia ?? "—"],
-    ["Código do Representante", getRepresentativeCode(cliente)],
-    ["Código SAP", cliente.codigo_sap ?? "—"],
     ["CNPJ", cliente.cnpj ?? cliente.documento ?? "—"],
-    ["Inscrição Estadual", cliente.inscricao_estadual ?? "—"],
+    ["Código SAP", cliente.codigo_sap ?? "—"],
+    ["Código do Representante", getRepresentativeCode(cliente)],
     ["Cidade/UF", [cliente.cidade, cliente.uf].filter(Boolean).join(" - ") || "—"],
+  ];
+  const demais: Dado[] = [
+    ["Inscrição Estadual", cliente.inscricao_estadual ?? "—"],
     ["Telefone", cliente.telefone ?? "—"],
     ["Email XML", cliente.email_xml ?? cliente.email ?? "—"],
     ["Data de Cadastro", formatDate(cliente.data_cadastro ?? cliente.created_at)],
@@ -576,15 +580,9 @@ function ClienteViewModal({ cliente, onClose, onEdit }: { cliente: Cliente; onCl
             <i className="ri-close-line text-xl" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-6 space-y-3">
-          <div className="grid gap-3">
-            {rows.map(([label, value]) => (
-              <div key={label} className="rounded-lg border border-border bg-muted/10 p-3 hover:bg-muted/20 transition-colors">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{label}</p>
-                <p className="mt-1 text-sm font-medium text-foreground">{value}</p>
-              </div>
-            ))}
-          </div>
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+          <DadosPrincipais principais={principais} demais={demais} />
+          {cliente.id && <PanoramaCliente clienteId={Number(cliente.id)} codigo={cliente.codigo_sap} representante={getRepresentativeCode(cliente)} />}
         </div>
         <div className="p-4 border-t border-border bg-muted/20 flex justify-end gap-2">
           <button type="button" onClick={handleClose} className="px-4 py-2 rounded-md border border-border text-sm hover:bg-muted transition-colors">
