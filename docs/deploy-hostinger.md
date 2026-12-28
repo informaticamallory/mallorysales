@@ -91,5 +91,5 @@ O Easypanel roda o app num container Docker. O processo não é desligado quando
 - **Fonte:** GitHub, branch principal. **Caminho de build: `/`** (a raiz do repositório, não `/backend`). Tipo de build: Dockerfile.
 - **Domínio:** `vendas.malloryapp.com.br` apontando para a **porta 3333** do container, com HTTPS ligado.
 - **Montagem (volume):** caminho no container `/app/dados`. É onde ficam os anexos e a pasta do SAP.
-- **Variáveis:** as da tabela acima, mais `MIGRAR_AO_INICIAR=sim`, `EMAIL_DESTINOS_PERMITIDOS=...` e `SAP_RETORNO_INTERVALO_SEG=0`. `DB_HOST` é o nome interno do serviço MySQL, e `DB_USER`, `DB_PASSWORD` e `DB_NAME` vêm da aba de credenciais do serviço MySQL.
+- **Variáveis:** as da tabela acima, mais `MIGRAR_AO_INICIAR=sim`, `EMAIL_DESTINOS_PERMITIDOS=...` e `SAP_DIR=/pedidos` (bind mount do host `/srv/erp-sftp/pedidos` em `/pedidos`). Não use `SAP_RETORNO_INTERVALO_SEG=0` aqui: isso desliga a leitura automática dos retornos do SAP (o padrão, 60 s, é o certo). `DB_HOST` é o nome interno do serviço MySQL, e `DB_USER`, `DB_PASSWORD` e `DB_NAME` vêm da aba de credenciais do serviço MySQL.
 - **Atenção:** o Easypanel repassa as variáveis como `--build-arg` e elas aparecem no **log de build**. O Dockerfile não usa essas variáveis na imagem, mas quem tem acesso ao painel consegue ler os logs.
