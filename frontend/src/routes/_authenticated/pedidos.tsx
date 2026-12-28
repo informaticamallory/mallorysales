@@ -43,6 +43,9 @@ type ClienteOption = {
   ativo?: boolean;
   grupo_id?: number | null;
   vendedor_id?: number | null;
+  codigo_sap?: string | null;
+  cidade?: string | null;
+  uf?: string | null;
 };
 
 // ProdutoTabela e OpcoesPedido (formato de /api/comercial/opcoes-pedido) vêm de lib/offline/tipos:
@@ -75,6 +78,7 @@ type EditorState = {
     data_faturamento: string;
     data_entrega: string;
     data_pedido_cliente: string; // data do pedido do cliente (opcional; vai ao SAP)
+    local_frete: string; // local do frete (Local do Incoterms no SAP); sugerido com Cidade/UF do cliente
     validade_orcamento: string;
     etapa_orcamento: string; // situação da negociação (só orçamento; "" = em aberto)
     observacao: string;
@@ -218,6 +222,7 @@ function PedidosPage() {
       data_faturamento: hojeLocal(),
       data_entrega: "",
       data_pedido_cliente: "",
+      local_frete: "",
       validade_orcamento: "",
       etapa_orcamento: "",
       observacao: "",
@@ -264,6 +269,7 @@ function PedidosPage() {
       numero_interno: p.numero_interno.trim(), cliente_id: Number(p.cliente_id), condicao_pagamento: p.condicao_pagamento, tipo_pedido: p.tipo_pedido,
       tipo_frete: p.tipo_frete, data_faturamento: p.data_faturamento, data_entrega: p.data_entrega,
       data_pedido_cliente: state.modo === "orcamento" ? "" : p.data_pedido_cliente,
+      local_frete: p.local_frete.trim(),
       validade_orcamento: state.modo === "orcamento" ? p.validade_orcamento : "", observacao: p.observacao, observacao_interna: p.observacao_interna,
       tabela_preco_id: opcoes.tabela?.id ?? null, itens,
     };
@@ -315,7 +321,7 @@ function PedidosPage() {
       pedido: {
         numero_interno: pl.numero_interno ?? "", cliente_id: pl.cliente_id, condicao_pagamento: pl.condicao_pagamento ?? "",
         tipo_pedido: pl.tipo_pedido ?? "", tipo_frete: pl.tipo_frete ?? "CIF", data_faturamento: pl.data_faturamento ?? "",
-        data_entrega: pl.data_entrega ?? "", data_pedido_cliente: pl.data_pedido_cliente ?? "", validade_orcamento: pl.validade_orcamento ?? "", etapa_orcamento: "", observacao: pl.observacao ?? "",
+        data_entrega: pl.data_entrega ?? "", data_pedido_cliente: pl.data_pedido_cliente ?? "", local_frete: pl.local_frete ?? "", validade_orcamento: pl.validade_orcamento ?? "", etapa_orcamento: "", observacao: pl.observacao ?? "",
         observacao_interna: pl.observacao_interna ?? "",
       },
       itens: Object.fromEntries(pl.itens.map((i) => {
@@ -397,6 +403,7 @@ function PedidosPage() {
         data_faturamento: (p.data_faturamento ?? "").slice(0, 10),
         data_entrega: (p.data_entrega ?? "").slice(0, 10),
         data_pedido_cliente: (p.data_pedido_cliente ?? "").slice(0, 10),
+        local_frete: p.local_frete ?? "",
         validade_orcamento: (p.validade_orcamento ?? "").slice(0, 10),
         etapa_orcamento: p.etapa_orcamento ?? "",
         observacao: p.observacao ?? p.observacoes ?? "",
@@ -955,7 +962,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
     ["Faturamento / Entrega", `${fmtDate(p.data_faturamento)} / ${fmtDate(p.data_entrega)}`],
     ["Representante", p.representante ? `${p.representante.nome}${p.representante.codigo ? ` (${p.representante.codigo})` : ""}` : p.vendedor ?? "—"],
     ["Tabela de preço", p.tabela_preco ?? "—"],
-    ["Tipo / Frete", `${p.tipo_pedido ?? "—"} / ${p.tipo_frete ?? "—"}`],
+    ["Tipo / Frete", `${p.tipo_pedido ?? "—"} / ${p.tipo_frete ?? "—"}${p.local_frete ? ` (${p.local_frete})` : ""}`],
     ["Versão", String(p.versao ?? 1)],
   ];
   if (orc) dados.push(["Validade", fmtDate(p.validade_orcamento)]);
@@ -1333,7 +1340,8 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
   function clienteLabel(cliente: ClienteOption) {
     const nome = cliente.razao_social ?? cliente.nome_fantasia ?? cliente.nome ?? "Cliente";
     const doc = cliente.cnpj ?? cliente.documento;
-    return doc ? `${nome} - ${doc}` : nome;
+    const rotulo = doc ? `${nome} - ${doc}` : nome;
+    return cliente.codigo_sap ? `${cliente.codigo_sap} · ${rotulo}` : rotulo;
   }
 
   // Online: a busca vai ao servidor 300 ms depois de parar de digitar; com o nome do cliente escolhido, lista os primeiros.
@@ -1363,7 +1371,9 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
       setClienteOpen(false);
       return;
     }
-    setState({ ...state, retornoRegras: null, pedido: { ...pedido, cliente_id: Number(cliente.id) }, itens: mudou ? {} : itens });
+    // Trocou o cliente: o local do frete volta a ser a Cidade/UF dele (pode ser editado depois).
+    const localDoCliente = [cliente.cidade, cliente.uf].filter(Boolean).join("/").slice(0, 28);
+    setState({ ...state, retornoRegras: null, pedido: { ...pedido, cliente_id: Number(cliente.id), ...(mudou || !pedido.local_frete ? { local_frete: localDoCliente } : {}) }, itens: mudou ? {} : itens });
     if (mudou) setGrupo("");
     setClienteBusca(clienteLabel(cliente));
     setClienteOpen(false);
@@ -1665,6 +1675,9 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
               <select value={pedido.tipo_frete} disabled={!opcoes} onChange={(e) => setPedido({ tipo_frete: e.target.value })} className={inputCls}>
                 {(opcoes?.tiposFrete ?? [pedido.tipo_frete]).map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
+            </label>
+            <label><span className="block truncate text-sm font-medium text-muted-foreground" title="Local do frete (Cidade/UF; vai ao SAP)">Local do frete</span>
+              <input value={pedido.local_frete} maxLength={28} onChange={(e) => setPedido({ local_frete: e.target.value })} placeholder="Cidade/UF" className={inputCls} />
             </label>
             <label><span className="text-sm font-medium text-muted-foreground">Data de Faturamento</span>
               <input type="date" max="9999-12-31" value={pedido.data_faturamento} onChange={(e) => setPedido({ data_faturamento: e.target.value })} className={inputCls} />

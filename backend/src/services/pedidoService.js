@@ -372,6 +372,8 @@ async function validarCabecalho(conn, usuario, body, cliente, { exigirNumero }) 
       condicao_pagamento: condicao,
       tipo_pedido: tipoPedido,
       tipo_frete: tipoFrete,
+      // Local do frete (Local do Incoterms no SAP, até 28 caracteres); a tela sugere Cidade/UF do cliente.
+      local_frete: texto(body.local_frete).slice(0, 28) || null,
       data_faturamento: dataOpcional(body.data_faturamento, 'Data de faturamento'),
       data_entrega: dataOpcional(body.data_entrega, 'Data de entrega'),
       data_pedido_cliente: dataOpcional(body.data_pedido_cliente, 'Data do pedido do cliente'),
@@ -512,13 +514,13 @@ export async function criarPedido(usuario, body, { origem = 'WEB', detalheCriaca
         (numero_interno, cliente_id, vendedor_id, codigo_representante_sap, tabela_preco_id, status, origem,
          condicao_pagamento, data_entrega, observacao, observacoes, valor_total, total, user_id, data_pedido,
          data_faturamento, vendedor, tipo_pedido, tipo_frete, tabela_preco, pedido_orcamento, chave_idempotencia,
-         validade_orcamento, regras_resultado, observacao_interna, etapa_orcamento, data_pedido_cliente, versao)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+         validade_orcamento, regras_resultado, observacao_interna, etapa_orcamento, data_pedido_cliente, local_frete, versao)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       [c.numero_interno, c.cliente_id, c.vendedor_id, c.codigo_representante_sap, c.tabela_preco_id, destino.status, origem,
         c.condicao_pagamento, c.data_entrega, c.observacao, c.observacao, doc.total, doc.total, usuario.id, dataPedidoAgora(),
         c.data_faturamento, c.vendedor, c.tipo_pedido, c.tipo_frete, c.tabela_preco, acao === 'orcamento' ? 1 : 0, chave,
         acao === 'orcamento' ? c.validade_orcamento : null, JSON.stringify(doc.avaliacao), c.observacao_interna,
-        acao === 'orcamento' && destino.status === 'ORCAMENTO' ? c.etapa_orcamento ?? null : null, c.data_pedido_cliente],
+        acao === 'orcamento' && destino.status === 'ORCAMENTO' ? c.etapa_orcamento ?? null : null, c.data_pedido_cliente, c.local_frete],
     );
     pedidoId = result.insertId;
     await inserirItens(conn, pedidoId, doc.itens);
@@ -577,7 +579,7 @@ export async function atualizarPedido(usuario, id, body) {
               tabela_preco_id = ?, condicao_pagamento = ?, data_entrega = ?, observacao = ?, observacoes = ?,
               valor_total = ?, total = ?, data_faturamento = ?, vendedor = ?, tipo_pedido = ?, tipo_frete = ?,
               tabela_preco = ?, validade_orcamento = ?, status = ?, versao = ?, regras_resultado = ?,
-              observacao_interna = ?, data_pedido_cliente = ?,
+              observacao_interna = ?, data_pedido_cliente = ?, local_frete = ?,
               revalidacao = IF(? = 'RASCUNHO', revalidacao, NULL),
               aprovacao_id = IF(?, aprovacao_id, NULL), aprovacao_hash = IF(?, aprovacao_hash, NULL),
               erro_mensagem = IF(? = 'ERRO_SAP', erro_mensagem, NULL)
@@ -585,7 +587,7 @@ export async function atualizarPedido(usuario, id, body) {
       [c.numero_interno, c.vendedor_id, c.codigo_representante_sap, c.tabela_preco_id, c.condicao_pagamento, c.data_entrega,
         c.observacao, c.observacao, doc.total, doc.total, c.data_faturamento, c.vendedor, c.tipo_pedido, c.tipo_frete,
         c.tabela_preco, atual.pedido_orcamento ? c.validade_orcamento : null, destino.status, versao, JSON.stringify(doc.avaliacao),
-        c.observacao_interna, c.data_pedido_cliente,
+        c.observacao_interna, c.data_pedido_cliente, c.local_frete,
         destino.status, manter, manter, destino.status, atual.id],
     );
     await conn.query('DELETE FROM pedido_itens WHERE pedido_id = ?', [atual.id]);
@@ -852,12 +854,12 @@ async function copiarParaRascunho(conn, usuario, origem, { tipo, chave }) {
       (numero_interno, cliente_id, vendedor_id, codigo_representante_sap, tabela_preco_id, status, origem,
        condicao_pagamento, data_entrega, observacao, observacoes, valor_total, total, user_id, data_pedido, data_faturamento,
        vendedor, tipo_pedido, tipo_frete, tabela_preco, pedido_orcamento, chave_idempotencia, regras_resultado, revalidacao,
-       versao, orcamento_origem_id, repete_pedido_id, observacao_interna)
-     VALUES (NULL, ?, ?, ?, ?, 'RASCUNHO', 'WEB', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?, ?)`,
+       versao, orcamento_origem_id, repete_pedido_id, observacao_interna, local_frete)
+     VALUES (NULL, ?, ?, ?, ?, 'RASCUNHO', 'WEB', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?, ?, ?)`,
     [cliente.id, vendedor.id, vendedor.codigo_representante_sap, tabela.id, condicao, origem.observacao ?? null, origem.observacao ?? null,
       total, total, usuario.id, dataPedidoAgora(), hojeOperacao(), rotuloVendedor(vendedor), tipoPedido, origem.tipo_frete ?? 'CIF', tabela.nome, chave,
       JSON.stringify(avaliacao), JSON.stringify(revalidacao),
-      tipo === 'ORCAMENTO' ? origem.id : null, repetindo ? origem.id : null, origem.observacao_interna ?? null],
+      tipo === 'ORCAMENTO' ? origem.id : null, repetindo ? origem.id : null, origem.observacao_interna ?? null, origem.local_frete ?? null],
   );
   await inserirItens(conn, r.insertId, itens);
   return { id: r.insertId, revalidacao };

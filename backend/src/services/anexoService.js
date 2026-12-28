@@ -183,7 +183,7 @@ export function gerarPdfPedido(p) {
     ['Representante', p.vendedor ?? '—'],
     ['Tabela de preço', p.tabela_preco ?? '—'],
     ['Condição de pagamento', p.condicao_pagamento ?? '—'],
-    ['Tipo / Frete', `${p.tipo_pedido ?? '—'} / ${p.tipo_frete ?? '—'}`],
+    ['Tipo / Frete', `${p.tipo_pedido ?? '—'} / ${p.tipo_frete ?? '—'}${p.local_frete ? ` (${p.local_frete})` : ''}`],
     ['Data do pedido', p.data_pedido ?? dataBr(p.created_at)],
     ['Faturamento / Entrega', `${dataBr(p.data_faturamento)} / ${dataBr(p.data_entrega)}`],
   ];

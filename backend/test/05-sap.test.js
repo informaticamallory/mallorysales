@@ -31,7 +31,7 @@ describe('Integração SAP mantida', () => {
   test('enviar grava o JSON do layout 1.0 em pendentes e registra log', async () => {
     const p = (await api.api('POST', '/api/pedidos', {
       token: tokA,
-      body: pedidoValido(ids, { numero_interno: '777', data_entrega: '2027-01-05', observacao: 'Entregar pela manhã\nNão aceitar parcial', observacao_interna: 'só no CRM',
+      body: pedidoValido(ids, { numero_interno: '777', data_entrega: '2027-01-05', local_frete: 'EUSEBIO/CE', observacao: 'Entregar pela manhã\nNão aceitar parcial', observacao_interna: 'só no CRM',
         itens: [{ produto_id: ids.p1, quantidade: 2, preco_unitario: 95 }, { produto_id: ids.p2, quantidade: 3 }] }),
     })).data.pedido;
     const r = await api.api('POST', `/api/pedidos/${p.id}/gerar-carga`, { token: tokA });
@@ -45,7 +45,7 @@ describe('Integração SAP mantida', () => {
     assert.deepEqual(json, {
       versao_layout: '1.0', id_portal: idPortal, representante: 'RA1', tipo_ordem: 'ZBNA', org_vendas: 'B100', canal: '10', setor: '10',
       cliente: 'CA1', recebedor: null, num_pedido_cliente: '777', data_pedido_cliente: null, data_entrega_desejada: '2027-01-05', moeda: null,
-      incoterms1: 'CIF', incoterms2: null, cond_pagamento: 'AV', obs_interna: null, obs_nf: 'Entregar pela manhã\nNão aceitar parcial', obs_aprovacao: null,
+      incoterms1: 'CIF', incoterms2: 'EUSEBIO/CE', cond_pagamento: 'AV', obs_interna: null, obs_nf: 'Entregar pela manhã\nNão aceitar parcial', obs_aprovacao: null,
       itens: [
         { seq_item: '001', material: 'P001', quantidade: 2, unidade: null, preco_unitario: 95, por: null, unidade_preco: null, data_entrega: null, centro: null },
         { seq_item: '002', material: 'P002', quantidade: 3, unidade: null, preco_unitario: 50, por: null, unidade_preco: null, data_entrega: null, centro: null },

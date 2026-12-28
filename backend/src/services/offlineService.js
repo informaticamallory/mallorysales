@@ -282,6 +282,7 @@ export async function sincronizarPedidoOffline(usuario, body = {}) {
     data_faturamento: body.data_faturamento,
     data_entrega: body.data_entrega,
     data_pedido_cliente: body.data_pedido_cliente,
+    local_frete: body.local_frete,
     validade_orcamento: body.validade_orcamento,
     observacao: body.observacao,
     observacao_interna: body.observacao_interna,

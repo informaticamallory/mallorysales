@@ -72,6 +72,7 @@ export type Pedido = {
   regras_resultado?: Avaliacao | null;
   revalidacao?: Revalidacao | null;
   data_pedido_cliente?: string | null;
+  local_frete?: string | null;
   situacao_sap?: SituacaoSap | null;
   valor_faturado_sap?: number | string | null;
   created_at: string;

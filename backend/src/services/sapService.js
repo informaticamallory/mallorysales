@@ -97,7 +97,7 @@ export function montarJsonPedido({ pedido, cliente, representante, condicao, tip
     data_entrega_desejada: entrega,
     moeda: null,
     incoterms1: /^[A-Z]{3}$/.test(frete) ? frete : null,
-    incoterms2: null,
+    incoterms2: /^[A-Z]{3}$/.test(frete) ? String(pedido.local_frete ?? '').trim().slice(0, 28) || null : null,
     cond_pagamento: cond || null,
     // Observação interna fica só no CRM (promessa da tela); vai para o SAP só a observação da NF-e.
     obs_interna: null,
