@@ -1317,7 +1317,6 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
     if (!revisao && !opcoes.tiposPedido.some((t) => t.descricao === pedido.tipo_pedido)) patch.tipo_pedido = opcoes.tiposPedido[0]?.descricao ?? "";
     if (!opcoes.tiposFrete.includes(pedido.tipo_frete)) patch.tipo_frete = opcoes.tiposFrete[0] ?? "";
     if (Object.keys(patch).length) setPedido(patch);
-    if (!grupo && opcoes.grupos.length) setGrupo(opcoes.grupos[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opcoes]);
 
@@ -1598,17 +1597,6 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             <label><span className="text-sm font-medium text-muted-foreground">Representante</span>
               <input value={opcoes?.vendedor?.rotulo ?? (eu?.perfil === "VENDEDOR" ? [eu.codigoRepresentanteSap, eu.nome].filter(Boolean).join(" - ") : pedido.cliente_id ? "—" : "Definido pelo cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
             </label>
-            <label><span className="text-sm font-medium text-muted-foreground">{orcamento ? "Nº do orçamento (opcional)" : "Nº do pedido do cliente"}</span>
-              <input value={pedido.numero_interno} maxLength={35} onChange={(e) => setPedido({ numero_interno: e.target.value })} placeholder={orcamento ? "Opcional" : "Obrigatório para confirmar"} className={inputCls} />
-            </label>
-            {!clienteFixo && grupos.length > 0 && (
-              <label><span className="text-sm font-medium text-muted-foreground">Grupo de clientes</span>
-                <select value={grupoCliente} onChange={(e) => { setGrupoCliente(e.target.value); setClienteOpen(true); }} className={inputCls}>
-                  <option value="">Todos os grupos</option><option value="sem">Sem grupo</option>
-                  {grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
-                </select>
-              </label>
-            )}
             <label className="relative xl:col-span-2"><span className="text-sm font-medium text-muted-foreground">Cliente</span>
               <input
                 value={clienteBusca}
@@ -1636,6 +1624,17 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                   )}
                 </div>
               )}
+            </label>
+            {!clienteFixo && grupos.length > 0 && (
+              <label><span className="text-sm font-medium text-muted-foreground">Grupo de clientes</span>
+                <select value={grupoCliente} onChange={(e) => { setGrupoCliente(e.target.value); setClienteOpen(true); }} className={inputCls}>
+                  <option value="">Todos os grupos</option><option value="sem">Sem grupo</option>
+                  {grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
+                </select>
+              </label>
+            )}
+            <label><span className="text-sm font-medium text-muted-foreground">{orcamento ? "Nº do orçamento (opcional)" : "Nº do pedido do cliente"}</span>
+              <input value={pedido.numero_interno} maxLength={35} onChange={(e) => setPedido({ numero_interno: e.target.value })} placeholder={orcamento ? "Opcional" : "Obrigatório para confirmar"} className={inputCls} />
             </label>
             <label><span className="text-sm font-medium text-muted-foreground">Tabela de Preço</span>
               <input value={opcoes?.tabela?.nome ?? (pedido.cliente_id ? "—" : "Selecione o cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
@@ -1674,7 +1673,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
               <input type="date" max="9999-12-31" value={pedido.data_entrega} onChange={(e) => setPedido({ data_entrega: e.target.value })} className={inputCls} />
             </label>
             {!orcamento && (
-              <label><span className="text-sm font-medium text-muted-foreground">Data do pedido do cliente (opcional)</span>
+              <label><span className="block truncate text-sm font-medium text-muted-foreground" title="Data do pedido do cliente (opcional)">Data do pedido do cliente</span>
                 <input type="date" max="9999-12-31" value={pedido.data_pedido_cliente} onChange={(e) => setPedido({ data_pedido_cliente: e.target.value })} className={inputCls} />
               </label>
             )}
@@ -1723,6 +1722,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                 <label><span className="text-sm font-medium text-muted-foreground">Grupo</span>
                   <select value={grupo} disabled={!opcoes} onChange={(e) => setGrupo(e.target.value)} className={inputCls}>
                     {!opcoes?.grupos.length && <option value="">{pedido.cliente_id ? (carregandoOpcoes ? "Carregando..." : "Nenhum grupo") : "Selecione o cliente"}</option>}
+                    {!!opcoes?.grupos.length && <option value="">Selecione um grupo</option>}
                     {opcoes?.grupos.map((g) => <option key={g} value={g}>{g}</option>)}
                   </select>
                 </label>
@@ -1754,7 +1754,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                 </thead>
                 <tbody>
                   {!opcoes && <tr><td colSpan={totalColunas} className="px-4 py-6 text-muted-foreground">{pedido.cliente_id ? "Carregando produtos da tabela do cliente..." : "Selecione o cliente para listar os produtos da tabela de preço dele."}</td></tr>}
-                  {opcoes && produtosVisiveis.length === 0 && <tr><td colSpan={totalColunas} className="px-4 py-6 text-muted-foreground">Nenhum produto encontrado para esse filtro.</td></tr>}
+                  {opcoes && produtosVisiveis.length === 0 && <tr><td colSpan={totalColunas} className="px-4 py-6 text-muted-foreground">{!grupo && !codigoBusca.trim() ? "Escolha um grupo ou busque pelo código ou descrição." : "Nenhum produto encontrado para esse filtro."}</td></tr>}
                   {produtosVisiveis.map((produto) => {
                     const d = dadosItem(produto);
                     const td = (chave: string) => <td key={chave} className={`whitespace-nowrap px-4 py-3 text-right ${["desc_max", "ncm"].includes(chave) ? "text-muted-foreground" : ""}`}>{d.celula(chave)}</td>;
@@ -1784,7 +1784,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             {/* Celular: um cartão por produto (sem rolagem lateral); impostos abrem ao tocar. */}
             <div className="space-y-2 md:hidden">
               {!opcoes && <p className="rounded-lg border border-slate-200/80 px-4 py-6 text-sm text-muted-foreground">{pedido.cliente_id ? "Carregando produtos da tabela do cliente..." : "Selecione o cliente para listar os produtos da tabela de preço dele."}</p>}
-              {opcoes && produtosVisiveis.length === 0 && <p className="rounded-lg border border-slate-200/80 px-4 py-6 text-sm text-muted-foreground">Nenhum produto encontrado para esse filtro.</p>}
+              {opcoes && produtosVisiveis.length === 0 && <p className="rounded-lg border border-slate-200/80 px-4 py-6 text-sm text-muted-foreground">{!grupo && !codigoBusca.trim() ? "Escolha um grupo ou busque pelo código ou descrição." : "Nenhum produto encontrado para esse filtro."}</p>}
               {produtosVisiveis.map((produto) => {
                 const d = dadosItem(produto);
                 const visivel = (chave: string) => grid.colunas.some((c) => c.chave === chave);
