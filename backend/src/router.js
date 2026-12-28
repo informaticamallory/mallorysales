@@ -143,6 +143,8 @@ rota('DELETE', '/api/admin/icms/(?<id>\\d+)', async ({ usuario, params }) => [20
 rota('GET', '/api/admin/condicoes-pagamento', async ({ usuario }) => [200, await condicoes.listarCondicoes(usuario)]);
 rota('POST', '/api/admin/condicoes-pagamento', async ({ usuario, body }) => [201, await condicoes.criarCondicao(usuario, body)], { comBody: true });
 rota('(?:PUT|PATCH)', '/api/admin/condicoes-pagamento/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await condicoes.alterarCondicao(usuario, params.id, body)], { comBody: true });
+rota('GET', '/api/admin/tipos-pedido', async ({ usuario }) => [200, await condicoes.listarTiposPedido(usuario)]);
+rota('(?:PUT|PATCH)', '/api/admin/tipos-pedido/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await condicoes.alterarCodigoTipoPedido(usuario, params.id, body)], { comBody: true });
 rota('GET', '/api/admin/config-repetir', async ({ usuario }) => [200, await condicoes.obterConfigRepetir(usuario)]);
 rota('(?:PUT|PATCH)', '/api/admin/config-repetir', async ({ usuario, body }) => [200, await condicoes.salvarConfigRepetir(usuario, body)], { comBody: true });
 

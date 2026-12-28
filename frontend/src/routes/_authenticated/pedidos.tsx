@@ -6,6 +6,7 @@ import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
 import { aliquotaCbsIbs, aliquotaIpi, calcularImpostos, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
 import { DadosPrincipais, PanoramaPedido } from "@/components/panorama";
+import { AlertaAnaliseSap, PainelAcompanhamentoSap } from "@/components/acompanhamento-sap";
 import { ETAPAS_ORCAMENTO, fmtMoney, fmtDate, getPedidoStatus, hojeLocal, situacaoDoPedido } from "@/lib/format";
 import {
   dataHoraBr, ENVIO_LABEL, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
@@ -73,6 +74,7 @@ type EditorState = {
     tipo_frete: string;
     data_faturamento: string;
     data_entrega: string;
+    data_pedido_cliente: string; // data do pedido do cliente (opcional; vai ao SAP)
     validade_orcamento: string;
     etapa_orcamento: string; // situação da negociação (só orçamento; "" = em aberto)
     observacao: string;
@@ -127,6 +129,12 @@ const FILTROS: { chave: string; label: string; status: string[]; etapa?: string 
   { chave: "confirmados", label: "Confirmados", status: ["IMPORTADO"] },
 ];
 
+// Situação na lista: só a etiqueta (a etapa do orçamento é escolhida dentro do orçamento). A situação do SAP leva ícone.
+function situacaoNaLista(p: Pedido) {
+  const st = situacaoDoPedido(p);
+  return <span className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-full font-medium ${st.color}`}>{"icone" in st && st.icone ? <i className={st.icone} aria-hidden /> : null}{st.label}</span>;
+}
+
 function PedidosPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -158,11 +166,6 @@ function PedidosPage() {
     onSuccess: (_r, id) => { toast.success("Excluído"); setExcluindo(null); atualizarListas(id); },
     onError: (e: Error) => toast.error(e.message),
   });
-  // Situação na lista: só a etiqueta (a etapa do orçamento é escolhida dentro do orçamento).
-  function situacaoNaLista(p: Pedido) {
-    const st = situacaoDoPedido(p);
-    return <span className={`px-2.5 py-1 text-xs rounded-full font-medium ${st.color}`}>{st.label}</span>;
-  }
   const [filtro, setFiltro] = useState("todos");
   const [busca2, setBusca2] = useState<FiltrosCarteira>({});
   const [emailId, setEmailId] = useState<number | null>(null);
@@ -181,6 +184,8 @@ function PedidosPage() {
   const { data: lista0, isLoading, error: erroLista } = useQuery({
     queryKey: ["pedidos-all", busca2],
     queryFn: () => pedidosApi.listar(busca2),
+    // Com pedido aguardando o SAP, a lista se atualiza sozinha (o retorno é lido no servidor a cada minuto).
+    refetchInterval: (q) => (q.state.data?.pedidos.some((x) => ["TXT_GERADO", "ENVIADO_SAP"].includes(String(x.status))) ? 60_000 : false),
   });
   const { data: opcoesFiltro } = useQuery({ queryKey: ["pedidos-filtros"], queryFn: () => pedidosApi.filtros(), staleTime: 60_000 });
   // A carteira pode ter milhares de clientes: o filtro "Cliente" lista só quem tem pedido, e o campo de cliente
@@ -212,6 +217,7 @@ function PedidosPage() {
       tipo_frete: "CIF",
       data_faturamento: hojeLocal(),
       data_entrega: "",
+      data_pedido_cliente: "",
       validade_orcamento: "",
       etapa_orcamento: "",
       observacao: "",
@@ -257,6 +263,7 @@ function PedidosPage() {
     const dados = {
       numero_interno: p.numero_interno.trim(), cliente_id: Number(p.cliente_id), condicao_pagamento: p.condicao_pagamento, tipo_pedido: p.tipo_pedido,
       tipo_frete: p.tipo_frete, data_faturamento: p.data_faturamento, data_entrega: p.data_entrega,
+      data_pedido_cliente: state.modo === "orcamento" ? "" : p.data_pedido_cliente,
       validade_orcamento: state.modo === "orcamento" ? p.validade_orcamento : "", observacao: p.observacao, observacao_interna: p.observacao_interna,
       tabela_preco_id: opcoes.tabela?.id ?? null, itens,
     };
@@ -308,7 +315,7 @@ function PedidosPage() {
       pedido: {
         numero_interno: pl.numero_interno ?? "", cliente_id: pl.cliente_id, condicao_pagamento: pl.condicao_pagamento ?? "",
         tipo_pedido: pl.tipo_pedido ?? "", tipo_frete: pl.tipo_frete ?? "CIF", data_faturamento: pl.data_faturamento ?? "",
-        data_entrega: pl.data_entrega ?? "", validade_orcamento: pl.validade_orcamento ?? "", etapa_orcamento: "", observacao: pl.observacao ?? "",
+        data_entrega: pl.data_entrega ?? "", data_pedido_cliente: pl.data_pedido_cliente ?? "", validade_orcamento: pl.validade_orcamento ?? "", etapa_orcamento: "", observacao: pl.observacao ?? "",
         observacao_interna: pl.observacao_interna ?? "",
       },
       itens: Object.fromEntries(pl.itens.map((i) => {
@@ -389,6 +396,7 @@ function PedidosPage() {
         tipo_frete: p.tipo_frete ?? "CIF",
         data_faturamento: (p.data_faturamento ?? "").slice(0, 10),
         data_entrega: (p.data_entrega ?? "").slice(0, 10),
+        data_pedido_cliente: (p.data_pedido_cliente ?? "").slice(0, 10),
         validade_orcamento: (p.validade_orcamento ?? "").slice(0, 10),
         etapa_orcamento: p.etapa_orcamento ?? "",
         observacao: p.observacao ?? p.observacoes ?? "",
@@ -605,7 +613,7 @@ function PedidosPage() {
                   <div className="mt-1 break-words">{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</div>
                   {local && <div className="text-xs text-muted-foreground">{local}</div>}
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <span className={`rounded-full px-2.5 py-1 font-medium ${situacaoDoPedido(p).color}`}>{situacaoDoPedido(p).label}</span>
+                    {situacaoNaLista(p)}
                     {incerto && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">envio incerto</span>}
                     <span>{fmtDate(String(p.created_at ?? "").slice(0, 10))}</span>
                     <span>· {p.vendedor_nome ?? p.vendedor ?? "—"}</span>
@@ -907,6 +915,11 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
     queryKey: ["pedido", pedidoId],
     queryFn: () => pedidosApi.obter(pedidoId),
     retry: (n, e) => ((e as ApiError).status ?? 500) >= 500 && n < 2,
+    // Aberto e ainda andando no SAP (envio, criação, liberação, entrega): atualiza a cada 30 s.
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      return d && (["TXT_GERADO", "ENVIADO_SAP"].includes(d.status) || (d.status === "IMPORTADO" && d.situacao_sap !== "FATURADO")) ? 30_000 : false;
+    },
   });
   const [motivo, setMotivo] = useState<{ tipo: "cancelar"; texto: string } | null>(null);
   const [justificativa, setJustificativa] = useState<string | null>(null);
@@ -937,6 +950,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
     ["Cliente / Grupo", `${p.cliente?.nome_fantasia || p.cliente?.razao_social || "—"}${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).length ? ` (${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).join("/")})` : ""} · ${p.cliente?.grupo_nome ? `Grupo ${p.cliente.grupo_nome}` : "sem grupo"}`],
     ["Situação no CRM", status.label],
     ["Número SAP", p.numero_sap ?? "—"],
+    ...(p.data_pedido_cliente ? [["Data do pedido do cliente", fmtDate(p.data_pedido_cliente)] as [string, React.ReactNode]] : []),
     ["Condição de pagamento", p.condicao_pagamento ?? "—"],
     ["Faturamento / Entrega", `${fmtDate(p.data_faturamento)} / ${fmtDate(p.data_entrega)}`],
     ["Representante", p.representante ? `${p.representante.nome}${p.representante.codigo ? ` (${p.representante.codigo})` : ""}` : p.vendedor ?? "—"],
@@ -961,7 +975,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <div className="text-xl font-semibold">Total: {fmtMoney(p.total)}</div>
-            <span className={`px-2.5 py-1 text-xs rounded-full font-medium ${status.color}`}>{status.label}</span>
+            {situacaoNaLista(p)}
           </div>
           <div className="flex flex-wrap justify-end gap-2">
             <Botao icone="ri-file-pdf-2-line" onClick={() => pedidosApi.pdf(p.id).catch((e: Error) => toast.error(e.message))}>PDF</Botao>
@@ -1006,14 +1020,17 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
             )}
           </div>
         )}
-        {p.status === "IMPORTADO" && (
+        {p.status === "IMPORTADO" && p.acompanhamento_sap && <AlertaAnaliseSap a={p.acompanhamento_sap} />}
+        {p.status === "IMPORTADO" && !p.acompanhamento_sap?.em_analise && (
           <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            <i className="ri-checkbox-circle-line mr-1" />Pedido criado no SAP com o número <b>{p.numero_sap ?? "(não informado)"}</b>.
+            <i className="ri-checkbox-circle-line mr-1" />Pedido criado no SAP com o número <b>{p.numero_sap ?? "(não informado)"}</b>{status.label !== "Criado no SAP" ? ` · ${status.label}` : ""}.
           </div>
         )}
         {["TXT_GERADO", "ENVIADO_SAP"].includes(p.status) && (
           <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-            <i className="ri-time-line mr-1" />Enviado ao SAP {ultimoEnvio ? `em ${dataHoraBr(ultimoEnvio.criado_em)}` : ""}. Aguardando o retorno (lido automaticamente).
+            <i className="ri-time-line mr-1" />{p.situacao_sap === "RECEBIDO"
+              ? "Recebido pelo SAP. Aguardando a criação do pedido (o retorno é lido automaticamente)."
+              : `Enviado ao SAP ${ultimoEnvio ? `em ${dataHoraBr(ultimoEnvio.criado_em)}` : ""}. Aguardando o SAP pegar o arquivo (lido automaticamente).`}
           </div>
         )}
         {ultimoEnvio && ["INCERTO", "PREPARANDO"].includes(ultimoEnvio.status) && (
@@ -1044,6 +1061,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
 
         <DadosPrincipais principais={principais} demais={demais} />
         <PanoramaPedido p={p} nome={`${orc ? "Orçamento" : "Pedido"} ${pedidoNumero(p)}`} situacao={status.label} />
+        {!orc && ["TXT_GERADO", "ENVIADO_SAP", "IMPORTADO", "CANCELADO"].includes(p.status) && <PainelAcompanhamentoSap p={p} />}
         {(observacao || p.observacao_interna) && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {p.observacao_interna && (
@@ -1521,6 +1539,8 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
   if (errosItens.length) bloqueios.push("Corrija os itens destacados.");
   bloqueios.push(...pendenciasRevisao);
   const semNumero = !pedido.numero_interno.trim();
+  // Representante logado já aparece ao abrir (só exibição: quem define o representante do pedido é o servidor, pela carteira do cliente).
+  const eu = usuarioDaSessaoLocal();
 
   function enviar(acao: Acao, solicitar = false) {
     if (saving || enviando.current) return; // clique duplo
@@ -1576,10 +1596,10 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
             <label><span className="text-sm font-medium text-muted-foreground">Representante</span>
-              <input value={opcoes?.vendedor?.rotulo ?? (pedido.cliente_id ? "—" : "Selecione o cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
+              <input value={opcoes?.vendedor?.rotulo ?? (eu?.perfil === "VENDEDOR" ? [eu.codigoRepresentanteSap, eu.nome].filter(Boolean).join(" - ") : pedido.cliente_id ? "—" : "Definido pelo cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
             </label>
-            <label><span className="text-sm font-medium text-muted-foreground">{orcamento ? "Nº do orçamento (opcional)" : "Nº do pedido"}</span>
-              <input value={pedido.numero_interno} maxLength={12} onChange={(e) => setPedido({ numero_interno: e.target.value })} placeholder={orcamento ? "Opcional" : "Obrigatório para confirmar"} className={inputCls} />
+            <label><span className="text-sm font-medium text-muted-foreground">{orcamento ? "Nº do orçamento (opcional)" : "Nº do pedido do cliente"}</span>
+              <input value={pedido.numero_interno} maxLength={35} onChange={(e) => setPedido({ numero_interno: e.target.value })} placeholder={orcamento ? "Opcional" : "Obrigatório para confirmar"} className={inputCls} />
             </label>
             {!clienteFixo && grupos.length > 0 && (
               <label><span className="text-sm font-medium text-muted-foreground">Grupo de clientes</span>
@@ -1653,6 +1673,11 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             <label><span className="text-sm font-medium text-muted-foreground">Data de Entrega</span>
               <input type="date" max="9999-12-31" value={pedido.data_entrega} onChange={(e) => setPedido({ data_entrega: e.target.value })} className={inputCls} />
             </label>
+            {!orcamento && (
+              <label><span className="text-sm font-medium text-muted-foreground">Data do pedido do cliente (opcional)</span>
+                <input type="date" max="9999-12-31" value={pedido.data_pedido_cliente} onChange={(e) => setPedido({ data_pedido_cliente: e.target.value })} className={inputCls} />
+              </label>
+            )}
             {orcamento && (
               <label><span className="text-sm font-medium text-muted-foreground">Situação (opcional)</span>
                 <select value={pedido.etapa_orcamento} onChange={(e) => setPedido({ etapa_orcamento: e.target.value })} className={inputCls}>
@@ -1687,7 +1712,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             <label className="block">
               <span className="text-sm font-medium text-muted-foreground"><i className="ri-file-text-line mr-1" />Observações para NF-e</span>
               <textarea rows={3} value={pedido.observacao} onChange={(e) => setPedido({ observacao: e.target.value })} placeholder="Ex.: pedido de compra nº 4521..." className="w-full mt-1 px-4 py-3 rounded-md border border-slate-200 bg-white text-sm shadow-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/60" />
-              <span className="mt-1 block text-xs text-muted-foreground">Sai no PDF do pedido. No SAP, quando o layout do arquivo tiver este campo.</span>
+              <span className="mt-1 block text-xs text-muted-foreground">Sai no PDF e vai para a NF-e no SAP.</span>
             </label>
           </div>
 

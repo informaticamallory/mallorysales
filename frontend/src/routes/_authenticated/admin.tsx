@@ -4,6 +4,7 @@ import { AppLayout } from "@/components/app-layout";
 import { AbaCbsIbs } from "@/components/admin/cbs-ibs";
 import { AbaIcms } from "@/components/admin/icms";
 import { AbaCondicoes } from "@/components/admin/condicoes";
+import { AbaIntegracaoSap } from "@/components/admin/integracao-sap";
 import { AbaNcm } from "@/components/admin/ncm";
 import { AbaNotificacoes } from "@/components/admin/notificacoes";
 import { AbaPrecos } from "@/components/admin/precos";
@@ -28,6 +29,7 @@ const ABAS = [
   { chave: "cbs-ibs", label: "CBS e IBS", icone: "ri-percent-line" },
   { chave: "icms", label: "ICMS", icone: "ri-map-pin-line" },
   { chave: "condicoes", label: "Condições de pagamento", curto: "Condições", icone: "ri-calendar-check-line" },
+  { chave: "integracao-sap", label: "Integração SAP", curto: "SAP", icone: "ri-exchange-line" },
   { chave: "notificacoes", label: "Notificações", icone: "ri-mail-send-line" },
 ] as const;
 type Aba = (typeof ABAS)[number]["chave"];
@@ -106,6 +108,7 @@ function AdminPage() {
         {aba === "cbs-ibs" && <AbaCbsIbs />}
         {aba === "icms" && <AbaIcms />}
         {aba === "condicoes" && <AbaCondicoes />}
+        {aba === "integracao-sap" && <AbaIntegracaoSap />}
         {aba === "notificacoes" && <AbaNotificacoes />}
       </div>
     </AppLayout>

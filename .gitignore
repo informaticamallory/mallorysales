@@ -9,3 +9,8 @@ sap-files/order-pdfs/
 sap-files/cadastros/
 arquivos/
 deploy/
+# Integração SAP em JSON: pastas de troca (na VPS vêm do bind mount /pedidos)
+sap-files/pendentes/
+sap-files/processados/
+sap-files/com_erro/
+sap-files/retorno/

@@ -22,7 +22,7 @@ import { SQL_COMPRA, SQL_DATA, STATUS_COMPRA } from './grupoService.js';
 
 export const VALOR_FATURADO = Object.freeze({
   disponivel: false,
-  motivo: 'Valor faturado: indisponível (sem retorno de faturamento do SAP).',
+  motivo: 'Valor faturado: aparece no Resumo do Dashboard, com as notas fiscais informadas pelo SAP (sem as estornadas).',
 });
 export const MARGEM = Object.freeze({
   disponivel: false,
@@ -238,6 +238,9 @@ export async function resumo(usuario, sp) {
   const [[t]] = await pool.query(
     `SELECT COALESCE(SUM(i.valor_total), 0) AS valor, COALESCE(SUM(i.quantidade), 0) AS quantidade,
             COUNT(DISTINCT p.id) AS pedidos, COUNT(DISTINCT p.cliente_id) AS clientes ${base.sql}`, base.params);
+  // Valor faturado: notas fiscais informadas pelo SAP (sem estornos), dos pedidos do período (pedido inteiro).
+  const [[fat]] = await pool.query(
+    `SELECT COALESCE(SUM(x.v), 0) AS valor, COUNT(x.v) AS pedidos FROM (SELECT DISTINCT p.id, p.valor_faturado_sap AS v ${base.sql}) x`, base.params);
   const [porDia] = await pool.query(
     `SELECT ${SQL_DATA} AS dia, SUM(i.valor_total) AS valor, SUM(i.quantidade) AS quantidade, COUNT(DISTINCT p.id) AS pedidos
        ${base.sql} GROUP BY dia ORDER BY dia`, base.params);
@@ -258,6 +261,8 @@ export async function resumo(usuario, sp) {
       ticket_medio: pedidos ? round2(valor / pedidos) : 0,
       clientes_compradores: Number(t.clientes),
       quantidade: round3(t.quantidade),
+      valor_faturado: round2(fat.valor),
+      pedidos_com_faturamento: Number(fat.pedidos),
     },
     pedidos_fora_do_realizado: Number(pend.n),
     evolucao: montarEvolucao(f.de, f.ate, porDia),

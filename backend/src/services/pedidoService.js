@@ -18,6 +18,7 @@ import {
 } from './comercialService.js';
 import { avaliarRegras, hashComercial } from './regrasService.js';
 import { configRepetir } from './condicaoService.js';
+import { carregarAcompanhamento } from './sapAcompanhamento.js';
 
 export const STATUS_EDITAVEIS = ['RASCUNHO', 'AGUARDANDO_APROVACAO', 'REPROVADO', 'PENDENTE_TXT', 'ERRO_SAP', 'ORCAMENTO'];
 // Mantido por compatibilidade (Fase 0): status em que o pedido já saiu para o SAP ou foi encerrado.
@@ -244,6 +245,7 @@ export async function obterPedido(usuario, id, conn = getPool()) {
     aprovacoes: aprovacoes.map((a) => ({ ...a, regras: json(a.regras) })),
     envios,
     orcamento_origem: origem ?? null,
+    acompanhamento_sap: await carregarAcompanhamento(conn, pedido.id),
     representante: rep ? { id: pedido.vendedor_id, nome: rep.nome, codigo: rep.codigo_representante_sap } : null,
     emails: emails.map((e) => ({ ...e, destinatarios: String(e.destinatarios ?? '').split(',').filter(Boolean) })),
     emails_cliente: emailsSugeridos(cliente),
@@ -343,8 +345,8 @@ async function validarCabecalho(conn, usuario, body, cliente, { exigirNumero }) 
 
   const numeroInterno = texto(body.numero_interno);
   if (exigirNumero && !numeroInterno) throw badRequest('Informe o número do pedido.');
-  // O layout (provisório) do TXT do SAP aceita 12 caracteres no número do pedido.
-  if (numeroInterno.length > 12) throw badRequest('Número do pedido aceita no máximo 12 caracteres (limite do arquivo do SAP).');
+  // Vai ao SAP como número do pedido do cliente (VBKD-BSTKD, 35 caracteres).
+  if (numeroInterno.length > 35) throw badRequest('Número do pedido aceita no máximo 35 caracteres (limite do SAP).');
 
   const listas = await listasComerciais(conn);
   const condicao = texto(body.condicao_pagamento);
@@ -372,6 +374,7 @@ async function validarCabecalho(conn, usuario, body, cliente, { exigirNumero }) 
       tipo_frete: tipoFrete,
       data_faturamento: dataOpcional(body.data_faturamento, 'Data de faturamento'),
       data_entrega: dataOpcional(body.data_entrega, 'Data de entrega'),
+      data_pedido_cliente: dataOpcional(body.data_pedido_cliente, 'Data do pedido do cliente'),
       validade_orcamento: dataOpcional(body.validade_orcamento, 'Validade do orçamento'),
       observacao: texto(body.observacao ?? body.observacoes) || null,
       observacao_interna: texto(body.observacao_interna).slice(0, 2000) || null,
@@ -509,13 +512,13 @@ export async function criarPedido(usuario, body, { origem = 'WEB', detalheCriaca
         (numero_interno, cliente_id, vendedor_id, codigo_representante_sap, tabela_preco_id, status, origem,
          condicao_pagamento, data_entrega, observacao, observacoes, valor_total, total, user_id, data_pedido,
          data_faturamento, vendedor, tipo_pedido, tipo_frete, tabela_preco, pedido_orcamento, chave_idempotencia,
-         validade_orcamento, regras_resultado, observacao_interna, etapa_orcamento, versao)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+         validade_orcamento, regras_resultado, observacao_interna, etapa_orcamento, data_pedido_cliente, versao)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       [c.numero_interno, c.cliente_id, c.vendedor_id, c.codigo_representante_sap, c.tabela_preco_id, destino.status, origem,
         c.condicao_pagamento, c.data_entrega, c.observacao, c.observacao, doc.total, doc.total, usuario.id, dataPedidoAgora(),
         c.data_faturamento, c.vendedor, c.tipo_pedido, c.tipo_frete, c.tabela_preco, acao === 'orcamento' ? 1 : 0, chave,
         acao === 'orcamento' ? c.validade_orcamento : null, JSON.stringify(doc.avaliacao), c.observacao_interna,
-        acao === 'orcamento' && destino.status === 'ORCAMENTO' ? c.etapa_orcamento ?? null : null],
+        acao === 'orcamento' && destino.status === 'ORCAMENTO' ? c.etapa_orcamento ?? null : null, c.data_pedido_cliente],
     );
     pedidoId = result.insertId;
     await inserirItens(conn, pedidoId, doc.itens);
@@ -574,7 +577,7 @@ export async function atualizarPedido(usuario, id, body) {
               tabela_preco_id = ?, condicao_pagamento = ?, data_entrega = ?, observacao = ?, observacoes = ?,
               valor_total = ?, total = ?, data_faturamento = ?, vendedor = ?, tipo_pedido = ?, tipo_frete = ?,
               tabela_preco = ?, validade_orcamento = ?, status = ?, versao = ?, regras_resultado = ?,
-              observacao_interna = ?,
+              observacao_interna = ?, data_pedido_cliente = ?,
               revalidacao = IF(? = 'RASCUNHO', revalidacao, NULL),
               aprovacao_id = IF(?, aprovacao_id, NULL), aprovacao_hash = IF(?, aprovacao_hash, NULL),
               erro_mensagem = IF(? = 'ERRO_SAP', erro_mensagem, NULL)
@@ -582,7 +585,7 @@ export async function atualizarPedido(usuario, id, body) {
       [c.numero_interno, c.vendedor_id, c.codigo_representante_sap, c.tabela_preco_id, c.condicao_pagamento, c.data_entrega,
         c.observacao, c.observacao, doc.total, doc.total, c.data_faturamento, c.vendedor, c.tipo_pedido, c.tipo_frete,
         c.tabela_preco, atual.pedido_orcamento ? c.validade_orcamento : null, destino.status, versao, JSON.stringify(doc.avaliacao),
-        c.observacao_interna,
+        c.observacao_interna, c.data_pedido_cliente,
         destino.status, manter, manter, destino.status, atual.id],
     );
     await conn.query('DELETE FROM pedido_itens WHERE pedido_id = ?', [atual.id]);

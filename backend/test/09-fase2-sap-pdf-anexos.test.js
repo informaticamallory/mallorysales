@@ -1,8 +1,8 @@
-// Fase 2 — TXT, retorno automático, falhas de comunicação, PDF e anexos (critérios 5, 6, 7 e 8).
-// O "SAP" aqui é simulado: os arquivos de retorno são escritos pelo teste na pasta inbound.
+// Fase 2 — JSON do pedido, status de retorno, falhas de comunicação, PDF e anexos (critérios 5, 6, 7 e 8).
+// O "SAP" aqui é simulado: os arquivos de status são escritos pelo teste na pasta retorno (layout 1.0).
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { access, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { apagarBanco, conexaoBanco, criarBancoVazio, migrar, nomeBancoTeste, pedidoValido, semearCenario, subirApi } from './helpers.js';
 
@@ -20,12 +20,21 @@ async function sql(query, params) {
 const existe = async (p) => access(p).then(() => true, () => false);
 const post = (caminho, token, body) => api.api('POST', caminho, { token: tok[token], body });
 const get = (caminho, token) => api.api('GET', caminho, { token: tok[token] });
-const ref = (id) => `CRM${String(id).padStart(9, '0')}`;
+let relogio = 0;
+// Evento do status (cada chamada tem um momento diferente, salvo se informado).
+const ev = (idPortal, evento, status, extra = {}) => ({
+  id_portal: idPortal, evento, status, data_hora_evento: `2026-12-21T15:${String(Math.floor(relogio / 60) % 60).padStart(2, '0')}:${String(relogio++ % 60).padStart(2, '0')}-03:00`, ...extra,
+});
+const arquivoStatus = (...eventos) => JSON.stringify({ versao_layout: '1.0', gerado_em: '2026-12-21T15:00:00-03:00', pedidos: eventos });
 async function retorno(nome, conteudo) {
-  await mkdir(join(api.sapDir, 'inbound'), { recursive: true });
-  await writeFile(join(api.sapDir, 'inbound', nome), conteudo);
+  await writeFile(join(api.sapDir, 'retorno', nome), typeof conteudo === 'string' ? conteudo : arquivoStatus(...[].concat(conteudo)));
   return post('/api/sap/retornos/processar', 'adm');
 }
+const enviar = async (p) => {
+  const r = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return r.data.pedido.referencia_sap;
+};
 async function binario(caminho, token) {
   const r = await fetch(`${api.url}${caminho}`, { headers: { Authorization: `Bearer ${tok[token]}` } });
   return { status: r.status, tipo: r.headers.get('content-type'), disp: r.headers.get('content-disposition'), corpo: Buffer.from(await r.arrayBuffer()) };
@@ -48,21 +57,19 @@ after(async () => {
   await apagarBanco(banco);
 });
 
-describe('Critério 5 — TXT com códigos SAP vinculados', () => {
-  test('cabeçalho traz o código SAP do representante e do cliente vindos dos cadastros, sem acento', async () => {
+describe('Critério 5 — JSON com códigos SAP vinculados', () => {
+  test('pedido traz os códigos SAP do representante, cliente, tipo e condição; UTF-8 com acento', async () => {
     await sql("UPDATE clientes SET razao_social = 'Açougue São João' WHERE id = ?", [ids.cliA1]);
-    const p = await novoPedido({ numero_interno: 'AÇ1' });
+    const p = await novoPedido({ numero_interno: 'AÇ1', observacao: 'Atenção: doca 2' });
     const r = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    const bruto = await readFile(join(api.sapDir, 'outbound', `PED_${ref(p.id)}.txt`));
-    assert.ok([...bruto].every((b) => b < 128), 'arquivo deve ser ASCII');
-    const [h, ...itens] = bruto.toString('ascii').trimEnd().split('\n');
-    const campos = h.split('|');
-    assert.deepEqual(campos.map((c) => c.length), [1, 12, 20, 30, 30, 10, 12, 15]);
-    assert.deepEqual(campos.map((c) => c.trim()), ['H', 'AC1', 'CA1', 'RA1', 'AV', '2026-12-15', '000000038000', ref(p.id)]);
-    assert.equal(itens.length, 3);
-    assert.deepEqual(itens[0].split('|').map((c) => c.length), [1, 3, 20, 10, 12, 12]);
-    assert.equal(r.data.pedido.referencia_sap, ref(p.id));
+    const idPortal = r.data.pedido.referencia_sap;
+    const json = JSON.parse(await readFile(join(api.sapDir, 'pendentes', `pedido_RA1_${idPortal}.json`), 'utf8'));
+    assert.deepEqual([json.representante, json.cliente, json.tipo_ordem, json.cond_pagamento, json.num_pedido_cliente, json.obs_nf],
+      ['RA1', 'CA1', 'ZBNA', 'AV', 'AÇ1', 'Atenção: doca 2']);
+    assert.equal(json.data_entrega_desejada, '2026-12-15'); // sem data de entrega: vai a de faturamento
+    assert.equal(json.itens.length, 3);
+    assert.deepEqual(json.itens.map((i) => i.seq_item), ['001', '002', '003']);
     assert.equal(r.data.pedido.envios[0].status, 'ENVIADO');
   });
 
@@ -70,27 +77,36 @@ describe('Critério 5 — TXT com códigos SAP vinculados', () => {
     const p = await novoPedido({ cliente_id: ids.cliA2 });
     await sql('UPDATE clientes SET codigo_sap = NULL WHERE id = ?', [ids.cliA2]);
     await sql("UPDATE usuarios SET codigo_representante_sap = NULL WHERE id = ?", [ids.repA]);
+    await sql('UPDATE pedidos SET codigo_representante_sap = NULL WHERE id = ?', [p.id]);
     try {
       const r = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
       assert.equal(r.status, 400);
       assert.equal(r.data.codigo, 'DADOS_INVALIDOS');
-      assert.ok(r.data.problemas.includes('Código SAP do cliente não informado.'));
-      assert.ok(r.data.problemas.includes('Código SAP do representante não informado.'));
-      const [row] = await sql('SELECT status FROM pedidos WHERE id = ?', [p.id]);
-      assert.equal(row.status, 'PENDENTE_TXT');
+      assert.ok(r.data.problemas.includes('Cliente sem código SAP.'));
+      assert.ok(r.data.problemas.includes('Representante sem código SAP.'));
+      const [row] = await sql('SELECT status, referencia_sap FROM pedidos WHERE id = ?', [p.id]);
+      assert.deepEqual([row.status, row.referencia_sap], ['PENDENTE_TXT', null]);
       assert.equal((await sql('SELECT COUNT(*) n FROM pedido_envios WHERE pedido_id = ?', [p.id]))[0].n, 0);
-      assert.ok(!(await existe(join(api.sapDir, 'outbound', `PED_${ref(p.id)}.txt`))));
     } finally {
       await sql("UPDATE clientes SET codigo_sap = 'CA2' WHERE id = ?", [ids.cliA2]);
       await sql("UPDATE usuarios SET codigo_representante_sap = 'RA1' WHERE id = ?", [ids.repA]);
+      await sql("UPDATE pedidos SET codigo_representante_sap = 'RA1' WHERE id = ?", [p.id]);
     }
-    // condição sem código SAP também bloqueia
+    // condição e tipo de pedido sem código SAP também bloqueiam
     await sql("UPDATE condicoes_pagamento SET codigo_sap = NULL WHERE descricao = 'À VISTA'");
+    await sql("UPDATE tipos_pedido SET codigo_sap = NULL WHERE descricao = '1-Nac Normal'");
     const r2 = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
     await sql("UPDATE condicoes_pagamento SET codigo_sap = 'AV' WHERE descricao = 'À VISTA'");
     assert.equal(r2.status, 400);
-    assert.match(r2.data.message, /Código SAP da condição de pagamento "À VISTA" não informado/);
-    // corrigido, envia
+    assert.match(r2.data.message, /Condição de pagamento "À VISTA" sem código SAP/);
+    assert.match(r2.data.message, /Tipo de pedido "1-Nac Normal" sem código SAP/);
+    // Admin corrige o código do tipo de pedido (com trilha) e o pedido envia
+    const tipos = (await get('/api/admin/tipos-pedido', 'adm')).data.tipos;
+    const nac = tipos.find((t) => t.descricao === '1-Nac Normal');
+    assert.equal((await api.api('PUT', `/api/admin/tipos-pedido/${nac.id}`, { token: tok.rep_a, body: { codigo_sap: 'ZBNA' } })).status, 403);
+    assert.equal((await api.api('PUT', `/api/admin/tipos-pedido/${nac.id}`, { token: tok.adm, body: { codigo_sap: 'ZBNA1' } })).status, 400);
+    assert.equal((await api.api('PUT', `/api/admin/tipos-pedido/${nac.id}`, { token: tok.adm, body: { codigo_sap: 'zbna' } })).status, 200);
+    assert.equal((await sql("SELECT COUNT(*) n FROM cadastro_eventos WHERE entidade = 'tipo_pedido' AND entidade_id = ?", [String(nac.id)]))[0].n, 1);
     assert.equal((await post(`/api/pedidos/${p.id}/enviar`, 'rep_a')).status, 200);
   });
 
@@ -100,124 +116,242 @@ describe('Critério 5 — TXT com códigos SAP vinculados', () => {
       const p = await novoPedido();
       const r = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
       assert.equal(r.status, 400);
-      assert.match(r.data.message, /Código SAP do produto no item 3 \(Produto Tres\) "P003-CODIGO-MUITO-LONGO-XX" tem 26 caracteres; o layout aceita 20/);
+      assert.match(r.data.message, /Código SAP do produto no item 3 \(Produto Tres\) "P003-CODIGO-MUITO-LONGO-XX" tem 26 caracteres; o SAP aceita 18/);
     } finally {
       await sql("UPDATE produtos SET codigo_sap = 'P003' WHERE id = ?", [ids.p3]);
     }
   });
 
-  test('envios simultâneos geram um único arquivo e uma única tentativa', async () => {
+  test('envios simultâneos geram um único arquivo e uma única tentativa; id_portal único por dia', async () => {
     const p = await novoPedido();
     const rs = await Promise.all(Array.from({ length: 6 }, () => post(`/api/pedidos/${p.id}/enviar`, 'rep_a')));
     assert.equal(rs.filter((r) => r.status === 200).length, 1);
     assert.equal((await sql('SELECT COUNT(*) n FROM pedido_envios WHERE pedido_id = ?', [p.id]))[0].n, 1);
-    const arquivos = (await readdir(join(api.sapDir, 'outbound'))).filter((n) => n.includes(ref(p.id)));
-    assert.deepEqual(arquivos, [`PED_${ref(p.id)}.txt`]);
+    const idPortal = (await sql('SELECT referencia_sap FROM pedidos WHERE id = ?', [p.id]))[0].referencia_sap;
+    assert.deepEqual((await readdir(join(api.sapDir, 'pendentes'))).filter((n) => n.includes(idPortal)), [`pedido_RA1_${idPortal}.json`]);
+    const refs = (await sql('SELECT referencia_sap r FROM pedidos WHERE referencia_sap IS NOT NULL')).map((x) => x.r);
+    assert.equal(new Set(refs).size, refs.length);
   });
 });
 
-describe('Critério 6 — retorno automático confirma ou rejeita', () => {
-  test('retorno OK confirma com o número SAP; arquivo sai da pasta', async () => {
+describe('Critério 6 — status de retorno confirma, rejeita e acompanha', () => {
+  test('CRIADO confirma com o número da ordem; arquivo vai para retorno/processados', async () => {
     const p = await novoPedido();
-    await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
-    const r = await retorno('ret_ok_1.txt', `${ref(p.id)}|OK|4500099001|Pedido criado\r\n`);
+    const idPortal = await enviar(p);
+    const r = await retorno('status_ok_1.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '4500099001', valor_liquido: 380, moeda: 'BRL',
+      itens: [{ seq_item: '001', item_sap: '10', material: 'P001', qtd_pedida: 2, qtd_confirmada: 2, unidade: 'UN', preco_aplicado: 95 }] }));
     assert.equal(r.status, 200);
     assert.equal(r.data.arquivos[0].linhas[0].situacao, 'APLICADO');
     const pd = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
-    assert.deepEqual([pd.status, pd.numero_sap], ['IMPORTADO', '4500099001']);
+    assert.deepEqual([pd.status, pd.numero_sap, pd.situacao_sap], ['IMPORTADO', '4500099001', 'CRIADO']);
     assert.equal(pd.envios[0].status, 'CONFIRMADO');
-    assert.ok(!(await existe(join(api.sapDir, 'inbound', 'ret_ok_1.txt'))));
-    assert.equal((await readdir(join(api.sapDir, 'inbound', 'processados'))).filter((n) => n.endsWith('ret_ok_1.txt')).length, 1);
+    assert.equal(pd.acompanhamento_sap.itens['001'].qtd_confirmada, 2);
+    assert.ok(!(await existe(join(api.sapDir, 'retorno', 'status_ok_1.json'))));
+    assert.equal((await readdir(join(api.sapDir, 'retorno', 'processados'))).filter((n) => n.endsWith('status_ok_1.json')).length, 1);
   });
 
-  test('retorno OK sem número SAP não confirma: fica inválido para conferência', async () => {
+  test('criação sem número da ordem não confirma: fica inválido para conferência', async () => {
     const p = await novoPedido();
-    await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
-    const r = await retorno('ret_ok_sem_numero.txt', `${ref(p.id)}|OK||Pedido criado\n`);
+    const idPortal = await enviar(p);
+    const r = await retorno('status_sem_numero.json', ev(idPortal, 'CRIACAO', 'CRIADO'));
     assert.equal(r.data.arquivos[0].linhas[0].situacao, 'INVALIDO');
     const pd = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
     assert.deepEqual([pd.status, pd.numero_sap], ['TXT_GERADO', null]);
   });
 
-  test('retorno de rejeição mostra motivo amigável e detalhe técnico; correção e reenvio mantêm histórico', async () => {
+  test('ERRO mostra o motivo e o detalhe técnico; correção e reenvio usam o mesmo id_portal', async () => {
     const p = await novoPedido();
-    await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
-    await retorno('ret_erro_1.txt', `${ref(p.id)}|ERRO||Limite de credito excedido no SAP\n`);
+    const idPortal = await enviar(p);
+    await retorno('status_erro_1.json', ev(idPortal, 'CRIACAO', 'ERRO', { mensagens: [{ seq_item: '001', tipo: 'E', codigo: 'ZPORTAL/101', texto: 'Material P001 não liberado para B100/10' }] }));
     const pd = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
     assert.equal(pd.status, 'ERRO_SAP');
-    assert.equal(pd.erro_mensagem, 'Limite de credito excedido no SAP');
-    assert.match(pd.erro_detalhe, /ret_erro_1\.txt: CRM\d+\|ERRO\|\|Limite/);
+    assert.equal(pd.erro_mensagem, 'Material P001 não liberado para B100/10');
+    assert.match(pd.erro_detalhe, /status_erro_1\.json: \{"id_portal":"PVM/);
     assert.equal(pd.pode_editar, true);
-    // corrige (menos itens) e reenvia: nova tentativa, novo arquivo, mesma referência
     const ed = await api.api('PUT', `/api/pedidos/${p.id}`, { token: tok.rep_a, body: pedidoValido(ids, { numero_interno: p.numero_interno, itens: [{ produto_id: ids.p3, quantidade: 1 }] }) });
     assert.equal(ed.status, 200, JSON.stringify(ed.data));
     assert.equal(ed.data.pedido.status, 'PENDENTE_TXT');
+    // o PO já tirou o primeiro arquivo da pasta
+    await rename(join(api.sapDir, 'pendentes', `pedido_RA1_${idPortal}.json`), join(api.sapDir, 'processados', `pedido_RA1_${idPortal}.json`));
     const env2 = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
     assert.equal(env2.status, 200);
-    assert.equal(env2.data.fileName, `PED_${ref(p.id)}_T2.txt`);
-    await retorno('ret_ok_2.txt', `${ref(p.id)}|OK|4500099002|ok\n`);
+    assert.equal(env2.data.fileName, `pedido_RA1_${idPortal}.json`);
+    assert.equal(env2.data.pedido.referencia_sap, idPortal);
+    await retorno('status_ok_2.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '4500099002' }));
     const fim = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
     assert.equal(fim.status, 'IMPORTADO');
     assert.deepEqual(fim.envios.map((e) => e.status), ['CONFIRMADO', 'REJEITADO']);
-    assert.ok(['ENVIADO', 'REJEITADO_SAP', 'CONFIRMADO_SAP'].every((ev) => fim.eventos.some((e) => e.evento === ev)));
+    assert.ok(['ENVIADO', 'REJEITADO_SAP', 'CONFIRMADO_SAP'].every((e) => fim.eventos.some((x) => x.evento === e)));
   });
 
-  test('retorno de rejeição antigo lido de novo após o reenvio não rejeita a nova tentativa sozinho', async () => {
+  test('status antigo lido de novo após o reenvio não rejeita a nova tentativa; DUPLICADO confirma', async () => {
     const p = await novoPedido();
-    await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
-    const linhaErro = `${ref(p.id)}|ERRO||Cliente sem limite\n`;
-    await retorno('ret_velho_1.txt', linhaErro);
+    const idPortal = await enviar(p);
+    const erro = ev(idPortal, 'CRIACAO', 'ERRO', { mensagens: [{ tipo: 'E', texto: 'Cliente sem limite' }] });
+    await retorno('status_velho_1.json', erro);
     await api.api('PUT', `/api/pedidos/${p.id}`, { token: tok.rep_a, body: pedidoValido(ids, { numero_interno: p.numero_interno }) });
+    await rename(join(api.sapDir, 'pendentes', `pedido_RA1_${idPortal}.json`), join(api.sapDir, 'processados', `pedido_RA1_${idPortal}.json`));
     assert.equal((await post(`/api/pedidos/${p.id}/enviar`, 'rep_a')).status, 200);
-    const r = await retorno('ret_velho_2.txt', linhaErro);
-    assert.equal(r.data.arquivos[0].linhas[0].situacao, 'CONFLITO');
+    const r = await retorno('status_velho_2.json', erro);
+    assert.equal(r.data.arquivos[0].linhas[0].situacao, 'JA_APLICADO');
     let pd = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
-    assert.equal(pd.status, 'TXT_GERADO');
-    assert.equal(pd.envios[0].status, 'ENVIADO');
-    // admin conferiu no SAP que é resposta nova: aplica
-    const painel = (await api.api('GET', '/api/sap/integracao?pendencias=1', { token: tok.adm })).data;
-    const id = painel.retornos.find((x) => x.arquivo === 'ret_velho_2.txt').id;
-    assert.equal((await post(`/api/sap/retornos/${id}/conferir`, 'rep_a', { aplicar: true })).status, 403);
-    assert.equal((await post(`/api/sap/retornos/${id}/conferir`, 'adm', { aplicar: true, observacao: 'SAP rejeitou de novo' })).status, 200);
+    assert.deepEqual([pd.status, pd.envios[0].status], ['TXT_GERADO', 'ENVIADO']);
+    // o SAP já tinha a ordem desse id_portal: DUPLICADO devolve o número existente e confirma
+    await retorno('status_dup.json', ev(idPortal, 'CRIACAO', 'DUPLICADO', { ordem_sap: '8111061332', bloqueio_credito: true,
+      mensagens: [{ tipo: 'I', codigo: 'ZPORTAL/015', texto: 'Pedido já integrado na ordem 8111061332' }] }));
     pd = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
-    assert.equal(pd.status, 'ERRO_SAP');
-    assert.deepEqual(pd.envios.map((e) => e.status), ['REJEITADO', 'REJEITADO']);
-    assert.equal((await post(`/api/sap/retornos/${id}/conferir`, 'adm', { aplicar: true })).status, 409);
+    assert.deepEqual([pd.status, pd.numero_sap, pd.situacao_sap], ['IMPORTADO', '8111061332', 'EM_ANALISE']);
   });
 
-  test('retorno no formato antigo (número do pedido) ainda é aceito', async () => {
-    const p = await novoPedido({ numero_interno: 'LEG123' });
-    await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
-    await retorno('LEG123_ok.txt', 'LEG123|OK|4500012341|Pedido importado com sucesso\r\n');
-    assert.equal((await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido.status, 'IMPORTADO');
+  test('acompanhamento: bloqueio, liberação, remessa, saída, faturamento, estornos e cancelamento', async () => {
+    const p = await novoPedido();
+    const idPortal = await enviar(p);
+    const itens = [{ seq_item: '001', item_sap: '10', material: 'P001', qtd_pedida: 2, qtd_confirmada: 2, preco_aplicado: 95 },
+      { seq_item: '002', item_sap: '20', material: 'P002', qtd_pedida: 3, qtd_confirmada: 1, preco_aplicado: 50 }];
+    await retorno('status_a1.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '123456', bloqueio_credito: true, valor_liquido: 380, itens }));
+    const sit = async () => (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
+    assert.equal((await sit()).situacao_sap, 'EM_ANALISE');
+    await retorno('status_a2.json', ev(idPortal, 'LIBERACAO', 'OK', { ordem_sap: '123456' }));
+    assert.equal((await sit()).situacao_sap, 'LIBERADO');
+    await retorno('status_a3.json', [
+      ev(idPortal, 'REMESSA', 'OK', { ordem_sap: '123456', documento: '80000001', data_documento: '2026-12-22', itens: [{ seq_item: '001', quantidade: 2 }] }),
+      ev(idPortal, 'SAIDA_MERCADORIA', 'OK', { ordem_sap: '123456', documento: '80000001', data_documento: '2026-12-23', itens: [{ seq_item: '001', quantidade: 2 }] }),
+    ]);
+    let pd = await sit();
+    assert.equal(pd.situacao_sap, 'EM_ENTREGA');
+    assert.equal(pd.acompanhamento_sap.itens['001'].qtd_entregue, 2);
+    await retorno('status_a4.json', ev(idPortal, 'SAIDA_MERCADORIA_ESTORNO', 'OK', { ordem_sap: '123456', documento: '80000001', itens: [{ seq_item: '001', quantidade: 2 }] }));
+    assert.equal((await sit()).acompanhamento_sap.itens['001'].qtd_entregue, 0);
+    await retorno('status_a5.json', [
+      ev(idPortal, 'SAIDA_MERCADORIA', 'OK', { ordem_sap: '123456', documento: '80000001', data_documento: '2026-12-24', itens: [{ seq_item: '001', quantidade: 2 }] }),
+      ev(idPortal, 'FATURAMENTO', 'OK', { ordem_sap: '123456', documento: '90000001', data_documento: '2026-12-24', nf_numero: '45678', nf_serie: '1',
+        nf_chave: '35261212345678000190550010000456781123456780', valor_liquido: 190, valor_nf: 228, itens: [{ seq_item: '001', quantidade: 2, valor_liquido: 190 }] }),
+    ]);
+    pd = await sit();
+    assert.equal(pd.situacao_sap, 'FATURADO');
+    assert.equal(Number(pd.valor_faturado_sap), 190);
+    assert.deepEqual(pd.acompanhamento_sap.notas.map((n) => [n.nf_numero, n.estornada]), [['45678', false]]);
+    // refaturamento: estorno da fatura + nova fatura com outro documento
+    await retorno('status_a6.json', [
+      ev(idPortal, 'FATURAMENTO_ESTORNO', 'OK', { ordem_sap: '123456', documento: '90000001' }),
+      ev(idPortal, 'FATURAMENTO', 'OK', { ordem_sap: '123456', documento: '90000002', nf_numero: '45679', nf_serie: '1', valor_liquido: 185, itens: [{ seq_item: '001', quantidade: 2 }] }),
+    ]);
+    pd = await sit();
+    assert.equal(Number(pd.valor_faturado_sap), 185);
+    assert.deepEqual(pd.acompanhamento_sap.notas.map((n) => [n.nf_numero, n.estornada]), [['45678', true], ['45679', false]]);
+    // o mesmo arquivo lido de novo não duplica nada
+    const antes = (await sql('SELECT COUNT(*) n FROM sap_eventos WHERE pedido_id = ?', [p.id]))[0].n;
+    const de_novo = await readdir(join(api.sapDir, 'retorno', 'processados')).then((l) => l.find((n) => n.endsWith('status_a6.json')));
+    await writeFile(join(api.sapDir, 'retorno', 'status_a6_bis.json'), await readFile(join(api.sapDir, 'retorno', 'processados', de_novo)));
+    const rb = await post('/api/sap/retornos/processar', 'adm');
+    assert.deepEqual(rb.data.arquivos[0].linhas.map((l) => l.situacao), ['JA_APLICADO', 'JA_APLICADO']);
+    assert.equal((await sql('SELECT COUNT(*) n FROM sap_eventos WHERE pedido_id = ?', [p.id]))[0].n, antes);
+    // cancelamento tira o pedido do realizado
+    await retorno('status_a7.json', ev(idPortal, 'CANCELAMENTO', 'OK', { ordem_sap: '123456' }));
+    pd = await sit();
+    assert.deepEqual([pd.status, pd.situacao_sap], ['CANCELADO', 'CANCELADO']);
+  });
+
+  test('formato atual do SAP: qtd_remessa e nomes cortados sem ambiguidade são aceitos; SAIDA_MERCADORI não', async () => {
+    const p = await novoPedido();
+    const idPortal = await enviar(p);
+    await retorno('status_real_1.json', ev(idPortal, 'CRIACAO', 'DUPLICADO', { ordem_sap: '8111061332', bloqueio_credito: true,
+      itens: [{ seq_item: '001', item_sap: '10', qtd_pedida: 2, preco_aplicado: 95 }] }));
+    await retorno('status_real_2.json', [
+      ev(idPortal, 'REMESSA', 'OK', { ordem_sap: '8111061332', documento: '8120588999', data_documento: '2026-12-28', itens: [{ seq_item: '001', qtd_remessa: 2 }] }),
+      ev(idPortal, 'FATURAMENTO', 'OK', { ordem_sap: '8111061332', documento: '90000777', nf_numero: '1', valor_liquido: 190, itens: [{ seq_item: '001', quantidade: 2 }] }),
+    ]);
+    const cortado = await retorno('status_real_3.json', [
+      ev(idPortal, 'SAIDA_MERCADORI', 'OK', { ordem_sap: '8111061332', documento: '8120588999', itens: [{ seq_item: '001', qtd_remessa: 2 }] }),
+      ev(idPortal, 'FATURAMENTO_EST', 'OK', { ordem_sap: '8111061332', documento: '90000777' }),
+      ev(idPortal, 'REMESSA_ELIMINA', 'OK', { ordem_sap: '8111061332', documento: '8120588999' }),
+    ]);
+    assert.deepEqual(cortado.data.arquivos[0].linhas.map((l) => l.situacao), ['INVALIDO', 'APLICADO', 'APLICADO']);
+    const eventos = await sql('SELECT evento FROM sap_eventos WHERE pedido_id = ? ORDER BY id', [p.id]);
+    assert.deepEqual(eventos.map((e) => e.evento), ['CRIACAO', 'REMESSA', 'FATURAMENTO', 'FATURAMENTO_ESTORNO', 'REMESSA_ELIMINADA']);
+    const [item] = await sql('SELECT itens FROM sap_eventos WHERE pedido_id = ? AND evento = ?', [p.id, 'REMESSA']);
+    assert.equal((typeof item.itens === 'string' ? JSON.parse(item.itens) : item.itens)[0].quantidade, 2);
+    assert.equal(Number((await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido.valor_faturado_sap), 0);
+  });
+
+  test('layout revisado: qtd_faturada, eventos da mesma execução na ordem da lista e dias diferentes em ordem', async () => {
+    const p = await novoPedido();
+    const idPortal = await enviar(p);
+    const quinta = '2027-01-07T17:00:00-03:00'; // quinta antes de sexta: em texto, "Thu" vinha depois de "Fri"
+    const sexta = '2027-01-08T08:00:00-03:00';
+    await retorno('status_rev_1.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '777', bloqueio_credito: true, data_hora_evento: quinta,
+      itens: [{ seq_item: '001', qtd_pedida: 2, qtd_confirmada: 2 }] }));
+    // mesma execução: tudo com o mesmo data_hora_evento; vale a ordem da lista
+    await retorno('status_rev_2.json', [
+      ev(idPortal, 'LIBERACAO', 'OK', { ordem_sap: '777', data_hora_evento: sexta }),
+      ev(idPortal, 'SAIDA_MERCADORIA', 'OK', { ordem_sap: '777', documento: '81', data_hora_evento: sexta, itens: [{ seq_item: '001', qtd_remessa: 2 }] }),
+      ev(idPortal, 'SAIDA_MERCADORIA_ESTORNO', 'OK', { ordem_sap: '777', documento: '81', data_hora_evento: sexta, itens: [{ seq_item: '001', qtd_remessa: 2 }] }),
+      ev(idPortal, 'FATURAMENTO', 'OK', { ordem_sap: '777', documento: '91', data_hora_evento: sexta, valor_liquido: 190, itens: [{ seq_item: '001', qtd_faturada: 2 }] }),
+    ]);
+    const pd = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
+    assert.equal(pd.acompanhamento_sap.itens['001'].qtd_entregue, 0);
+    assert.equal(pd.acompanhamento_sap.itens['001'].qtd_faturada, 2);
+    assert.equal(pd.situacao_sap, 'FATURADO');
+    assert.deepEqual(pd.acompanhamento_sap.eventos.map((e) => e.evento), ['CRIACAO', 'LIBERACAO', 'SAIDA_MERCADORIA', 'SAIDA_MERCADORIA_ESTORNO', 'FATURAMENTO']);
+  });
+
+  test('evento posterior antes da criação fica em conflito para conferência', async () => {
+    const p = await novoPedido();
+    const idPortal = await enviar(p);
+    const r = await retorno('status_cedo.json', ev(idPortal, 'LIBERACAO', 'OK', { ordem_sap: '999' }));
+    assert.equal(r.data.arquivos[0].linhas[0].situacao, 'CONFLITO');
+    assert.equal((await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido.status, 'TXT_GERADO');
+  });
+
+  test('arquivo tirado de pendentes = Recebido pelo SAP; arquivo em com_erro = volta para correção', async () => {
+    const p1 = await novoPedido();
+    const id1 = await enviar(p1);
+    const p2 = await novoPedido();
+    const id2 = await enviar(p2);
+    await rename(join(api.sapDir, 'pendentes', `pedido_RA1_${id1}.json`), join(api.sapDir, 'processados', `pedido_RA1_${id1}.json`));
+    await rename(join(api.sapDir, 'pendentes', `pedido_RA1_${id2}.json`), join(api.sapDir, 'com_erro', `pedido_RA1_${id2}.json`));
+    await post('/api/sap/retornos/processar', 'adm');
+    const a = (await get(`/api/pedidos/${p1.id}`, 'rep_a')).data.pedido;
+    const b = (await get(`/api/pedidos/${p2.id}`, 'rep_a')).data.pedido;
+    assert.deepEqual([a.status, a.situacao_sap], ['TXT_GERADO', 'RECEBIDO']);
+    assert.equal(b.status, 'ERRO_SAP');
+    assert.match(b.erro_mensagem, /não conseguiu ler o arquivo/);
+    const painel = (await get('/api/sap/integracao', 'adm')).data;
+    assert.ok(painel.arquivos_com_erro.some((x) => x.pasta === 'com_erro' && x.arquivo === `pedido_RA1_${id2}.json`));
+    assert.deepEqual(painel.area_vendas, { org_vendas: 'B100', canal: '10', setor: '10' });
   });
 });
 
 describe('Critério 7 — reprocessamento e falha de comunicação', () => {
-  test('o mesmo retorno lido de novo não duplica efeitos', async () => {
+  test('o mesmo status lido de novo não duplica efeitos; outra ordem depois de confirmado é conflito', async () => {
     const p = await novoPedido();
-    await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
-    const linha = `${ref(p.id)}|OK|4500077001|ok\n`;
-    await retorno('dup_a.txt', linha);
+    const idPortal = await enviar(p);
+    const criado = ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '4500077001' });
+    await retorno('dup_a.json', criado);
     const eventosAntes = (await sql('SELECT COUNT(*) n FROM pedido_eventos WHERE pedido_id = ?', [p.id]))[0].n;
     const logsAntes = (await sql('SELECT COUNT(*) n FROM integracao_logs WHERE pedido_id = ?', [p.id]))[0].n;
-    const r = await retorno('dup_b.txt', linha);
+    const r = await retorno('dup_b.json', criado);
     assert.equal(r.data.arquivos[0].linhas[0].situacao, 'JA_APLICADO');
     assert.equal((await sql('SELECT COUNT(*) n FROM pedido_eventos WHERE pedido_id = ?', [p.id]))[0].n, eventosAntes);
     assert.equal((await sql('SELECT COUNT(*) n FROM integracao_logs WHERE pedido_id = ?', [p.id]))[0].n, logsAntes);
-    // número SAP diferente depois de confirmado vira conflito visível, sem alterar o pedido
-    const c = await retorno('dup_c.txt', `${ref(p.id)}|OK|4500077999|ok\n`);
+    const c = await retorno('dup_c.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '4500077999' }));
     assert.equal(c.data.arquivos[0].linhas[0].situacao, 'CONFLITO');
     assert.equal((await sql('SELECT numero_sap FROM pedidos WHERE id = ?', [p.id]))[0].numero_sap, '4500077001');
   });
 
+  test('JSON inválido vai para retorno/com_erro e fica visível para conferência', async () => {
+    const r = await retorno('status_quebrado.json', '{"pedidos": [');
+    assert.equal(r.data.arquivos[0].linhas[0].situacao, 'INVALIDO');
+    assert.equal((await readdir(join(api.sapDir, 'retorno', 'com_erro'))).filter((n) => n.endsWith('status_quebrado.json')).length, 1);
+  });
+
   test('retornos inválidos ou sem pedido ficam visíveis para conferência', async () => {
-    const r = await retorno('estranho.txt', 'CRM999999999|OK|1|x\nlinha sem separador\nX|TALVEZ|1|\n');
+    const r = await retorno('estranho.json', [ev('PVM20990101999999', 'CRIACAO', 'CRIADO', { ordem_sap: '1' }), 'texto solto', ev('PVM1', 'TALVEZ', 'OK')]);
     assert.deepEqual(r.data.arquivos[0].linhas.map((l) => l.situacao), ['SEM_PEDIDO', 'INVALIDO', 'INVALIDO']);
     const painel = (await api.api('GET', '/api/sap/integracao?pendencias=1', { token: tok.adm })).data;
-    assert.ok(painel.retornos.filter((x) => x.arquivo === 'estranho.txt').length === 3);
+    assert.ok(painel.retornos.filter((x) => x.arquivo === 'estranho.json').length === 3);
     assert.equal((await api.api('GET', '/api/sap/integracao', { token: tok.rep_a })).status, 403);
-    const id = painel.retornos.find((x) => x.arquivo === 'estranho.txt').id;
+    const id = painel.retornos.find((x) => x.arquivo === 'estranho.json').id;
     assert.equal((await post(`/api/sap/retornos/${id}/conferir`, 'adm', { observacao: 'Arquivo de teste do SAP' })).status, 200);
     const depois = (await api.api('GET', '/api/sap/integracao?pendencias=1', { token: tok.adm })).data;
     assert.equal(depois.pendencias_retorno, painel.pendencias_retorno - 1);
@@ -228,7 +362,7 @@ describe('Critério 7 — reprocessamento e falha de comunicação', () => {
     const sapDirOk = process.env.SAP_DIR;
     const arquivoNoLugarDaPasta = join(api.sapDir, 'nao_e_pasta');
     await writeFile(arquivoNoLugarDaPasta, 'x');
-    process.env.SAP_DIR = arquivoNoLugarDaPasta; // outbound não pode ser criada → falha de gravação
+    process.env.SAP_DIR = arquivoNoLugarDaPasta; // pendentes não existe → falha de gravação
     let r;
     try {
       r = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
@@ -250,7 +384,7 @@ describe('Critério 7 — reprocessamento e falha de comunicação', () => {
     const p = await novoPedido();
     // simula queda do servidor depois de registrar a tentativa e antes de confirmar a gravação
     await sql(`INSERT INTO pedido_envios (pedido_id, referencia, tentativa, versao, arquivo, conteudo, hash_sha256, status, usuario_id)
-               VALUES (?, ?, 1, 1, ?, 'x', REPEAT('0', 64), 'PREPARANDO', ?)`, [p.id, ref(p.id), `PED_${ref(p.id)}.txt`, ids.repA]);
+               VALUES (?, ?, 1, 1, ?, 'x', REPEAT('0', 64), 'PREPARANDO', ?)`, [p.id, 'PVM20261228999998', 'pedido_RA1_PVM20261228999998.json', ids.repA]);
     const r = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
     assert.equal(r.status, 409);
     assert.equal(r.data.codigo, 'ENVIO_INCERTO');
@@ -263,22 +397,22 @@ describe('Critério 7 — reprocessamento e falha de comunicação', () => {
     assert.equal(conf.status, 200);
     const r2 = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
     assert.equal(r2.status, 200);
-    assert.equal(r2.data.fileName, `PED_${ref(p.id)}_T2.txt`);
+    assert.match(r2.data.fileName, /^pedido_RA1_PVM\d{14}\.json$/);
     assert.deepEqual(r2.data.pedido.envios.map((e) => e.status), ['ENVIADO', 'NAO_RECEBIDO']);
   });
 
   test('envio interrompido com o arquivo já na pasta: reconcilia sem gerar outro arquivo', async () => {
     const p = await novoPedido();
-    const nome = `PED_${ref(p.id)}.txt`;
+    const nome = 'pedido_RA1_PVM20261228999999.json';
     await sql(`INSERT INTO pedido_envios (pedido_id, referencia, tentativa, versao, arquivo, conteudo, hash_sha256, status, usuario_id)
-               VALUES (?, ?, 1, 1, ?, 'x', REPEAT('0', 64), 'PREPARANDO', ?)`, [p.id, ref(p.id), nome, ids.repA]);
-    await writeFile(join(api.sapDir, 'outbound', nome), 'conteudo anterior');
+               VALUES (?, ?, 1, 1, ?, 'x', REPEAT('0', 64), 'PREPARANDO', ?)`, [p.id, 'PVM20261228999999', nome, ids.repA]);
+    await writeFile(join(api.sapDir, 'pendentes', nome), 'conteudo anterior');
     const r = await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
     assert.equal(r.status, 409);
     assert.equal(r.data.codigo, 'JA_ENVIADO');
     const [row] = await sql('SELECT status FROM pedidos WHERE id = ?', [p.id]);
     assert.equal(row.status, 'TXT_GERADO');
-    assert.equal(await readFile(join(api.sapDir, 'outbound', nome), 'utf8'), 'conteudo anterior');
+    assert.equal(await readFile(join(api.sapDir, 'pendentes', nome), 'utf8'), 'conteudo anterior');
     assert.equal((await sql('SELECT COUNT(*) n FROM pedido_envios WHERE pedido_id = ?', [p.id]))[0].n, 1);
   });
 });
@@ -286,8 +420,8 @@ describe('Critério 7 — reprocessamento e falha de comunicação', () => {
 describe('Critério 8 — PDF e anexos com permissão de carteira', () => {
   test('PDF do pedido a partir dos dados gravados; outra carteira não baixa', async () => {
     const p = await novoPedido({ observacao: 'Entrega na doca 2' });
-    await post(`/api/pedidos/${p.id}/enviar`, 'rep_a');
-    await retorno('pdf_ok.txt', `${ref(p.id)}|OK|4500055501|ok\n`);
+    const idPortal = await enviar(p);
+    await retorno('pdf_ok.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '4500055501' }));
     const r = await binario(`/api/pedidos/${p.id}/pdf`, 'rep_a');
     assert.equal(r.status, 200);
     assert.equal(r.tipo, 'application/pdf');

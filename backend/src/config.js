@@ -25,6 +25,13 @@ export const corsOrigens = () => String(env('CORS_ORIGENS', 'http://localhost:51
 // Pasta dos arquivos de integração SAP (padrão: <raiz do projeto>/sap-files).
 export const sapDirConfigurado = () => env('SAP_DIR', null);
 
+// Integração em JSON (layout 1.0): organização de vendas, canal e setor fixos por enquanto (decisão de 2026-12-28).
+export const sapAreaVendas = () => ({
+  org_vendas: String(env('SAP_ORG_VENDAS', 'B100')),
+  canal: String(env('SAP_CANAL', '10')),
+  setor: String(env('SAP_SETOR', '10')),
+});
+
 // Fuso horário da operação comercial (agenda: atrasados / hoje / próximos).
 export const fusoOperacao = () => env('OPERACAO_FUSO', 'America/Sao_Paulo');
 

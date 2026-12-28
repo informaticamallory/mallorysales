@@ -1,86 +1,133 @@
-// Integração de pedidos com o SAP (Fases 0 e 2).
+// Integração de pedidos com o SAP em JSON — layout "Portal de Vendas – Layout dos arquivos de pedidos e retorno" 1.0.
 //
-// ENVIO — LAYOUT PROVISÓRIO (o projeto não tem layout homologado; confirmar com a equipe do SAP):
-//   arquivo  <SAP_DIR>/outbound/PED_<referencia>[_T<tentativa>].txt, ASCII sem acentos, linhas terminadas em \n
-//   H|numero(12)|cliente SAP(20)|representante SAP(30)|condição SAP(30)|data AAAA-MM-DD(10)|total(12)|referência(15)
-//   I|seq(3)|produto SAP(20)|quantidade(10)|preço unit.(12)|total(12)
-//   Valores em centavos com zeros à esquerda. Nenhum campo é truncado: excedeu o tamanho, o envio é recusado.
-//   A referência (CRM + id do pedido com 9 dígitos) é estável e é a chave para localizar o retorno.
+// PASTAS (SAP_DIR = a pasta /pedidos da VPS, montada no container; o código não cria pastas):
+//   pendentes/            o CRM grava pedido_<representante>_<id_portal>.json (.tmp → .json); o PO lê e move
+//   processados/          o PO move para cá o pedido lido (o CRM só consulta: "Recebido pelo SAP")
+//   com_erro/             o PO move para cá o pedido que não conseguiu ler ou transmitir
+//   retorno/              o PO grava status_<AAAAMMDDhhmmssSSS>_<id_portal>.json; o CRM importa em ordem de nome
+//   retorno/processados/  o CRM move o status importado
+//   retorno/com_erro/     o CRM move o status que não conseguiu importar (JSON inválido)
 //
-// RETORNO — <SAP_DIR>/inbound/*.txt, uma ou mais linhas:  REFERENCIA|OK|NUMERO_SAP|mensagem
-//                                                         REFERENCIA|ERRO||mensagem
-//   REFERENCIA pode ser a referência do CRM ou, para arquivos antigos, o número do pedido.
-//   Cada linha fica registrada em sap_retornos; o arquivo vai para inbound/processados.
-//   Ler de novo o mesmo retorno não repete efeito (hash da linha + tentativa de envio).
+// id_portal = PVM + AAAAMMDD + sequencial diário de 6 dígitos, único no sistema (o SAP checa duplicidade só por ele).
+// Fica em pedidos.referencia_sap e é o mesmo em todas as tentativas de envio do pedido.
+// Cada evento do status fica em sap_eventos (sem duplicar) e o resumo em pedidos.situacao_sap.
 import { createHash } from 'node:crypto';
-import { access, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { access, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sapDirConfigurado } from '../config.js';
+import { sapAreaVendas, sapDirConfigurado } from '../config.js';
 import { getPool } from '../db/pool.js';
+import { agoraOperacao, hojeOperacao } from '../utils/datas.js';
 import { badRequest, conflict, HttpError, notFound } from '../utils/http.js';
 import { exigirAdmin, pedidoDaCarteira } from './acesso.js';
 import { avaliarPedidoGravado, obterPedido, registrarEvento } from './pedidoService.js';
 import { ROTULO_STATUS } from './anexoService.js';
+import { atualizarResumo } from './sapAcompanhamento.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const sapRoot = () => sapDirConfigurado() ?? join(__dirname, '..', '..', '..', 'sap-files');
-const outboundDir = () => join(sapRoot(), 'outbound');
-const inboundDir = () => join(sapRoot(), 'inbound');
+const outboundDir = () => join(sapRoot(), 'pendentes');
+const lidosDir = () => join(sapRoot(), 'processados');
+const erroPoDir = () => join(sapRoot(), 'com_erro');
+const inboundDir = () => join(sapRoot(), 'retorno');
 const sha256 = (v) => createHash('sha256').update(v).digest('hex');
 
-// ─── TXT ───────────────────────────────────────────────────────────────────
+// ─── JSON do pedido ──────────────────────────────────────────────────────────
 
-export const semAcento = (v) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '?');
+export const VERSAO_LAYOUT = '1.0';
+const round2 = (n) => Math.round(Number(n) * 100) / 100;
+// Data e hora ISO 8601 com o fuso da operação (Brasília, sem horário de verão: -03:00).
+export const agoraIso = () => `${agoraOperacao().replace(' ', 'T')}-03:00`;
+// Códigos sempre texto, sem zeros à esquerda quando forem só dígitos (o SAP faz a conversão).
+const codigo = (v) => { const t = String(v ?? '').trim(); return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/, '') : t; };
+const dataIso = (v) => (v ? String(v).slice(0, 10) : null);
 
-function campo(valor, tamanho, nome, erros, { obrigatorio = true } = {}) {
-  const v = semAcento(valor).trim();
-  if (!v && obrigatorio) erros.push(`${nome} não informado.`);
-  if (v.includes('|')) erros.push(`${nome} contém o caractere "|", que não é permitido no arquivo.`);
-  if (v.length > tamanho) erros.push(`${nome} "${v}" tem ${v.length} caracteres; o layout aceita ${tamanho}.`);
-  return v.padEnd(tamanho, ' ');
+export async function novoIdPortal(conn) {
+  const hoje = hojeOperacao();
+  await conn.query(
+    'INSERT INTO sap_sequencia_portal (data, ultimo) VALUES (?, LAST_INSERT_ID(1)) ON DUPLICATE KEY UPDATE ultimo = LAST_INSERT_ID(ultimo + 1)', [hoje]);
+  const [[{ n }]] = await conn.query('SELECT LAST_INSERT_ID() AS n');
+  if (Number(n) > 999999) throw conflict('Limite diário de 999.999 pedidos enviados ao SAP atingido.');
+  return `PVM${hoje.replaceAll('-', '')}${String(n).padStart(6, '0')}`;
 }
 
-function numeroFixo(valor, tamanho, nome, erros, { centavos = false } = {}) {
-  const n = centavos ? Math.round(Number(valor ?? 0) * 100) : Number(valor ?? 0);
-  if (!Number.isInteger(n) || n < 0) { erros.push(`${nome} inválido.`); return ''.padStart(tamanho, '0'); }
-  const s = String(n);
-  if (s.length > tamanho) erros.push(`${nome} excede ${tamanho} dígitos.`);
-  return s.padStart(tamanho, '0');
-}
+export const nomeArquivoPedido = (representante, idPortal) =>
+  `pedido_${String(representante ?? '').replace(/[^A-Za-z0-9]/g, '-')}_${idPortal}.json`;
 
-export const referenciaDoPedido = (id) => `CRM${String(id).padStart(9, '0')}`;
-
-// Monta o TXT a partir dos cadastros vinculados ao pedido. Devolve { conteudo, erros }.
-export function montarTxtPedido({ pedido, cliente, representante, condicao, itens, referencia }) {
+// Monta o objeto do pedido a partir dos cadastros. Devolve { objeto, conteudo, erros }.
+export function montarJsonPedido({ pedido, cliente, representante, condicao, tipoOrdem, itens, idPortal }) {
   const erros = [];
-  const h = [
-    'H',
-    campo(pedido.numero_interno, 12, 'Número do pedido', erros),
-    campo(cliente?.codigo_sap, 20, 'Código SAP do cliente', erros),
-    campo(representante?.codigo_representante_sap, 30, 'Código SAP do representante', erros),
-    campo(condicao?.codigo_sap, 30, `Código SAP da condição de pagamento "${pedido.condicao_pagamento ?? ''}"`, erros),
-    campo(pedido.data_faturamento ?? pedido.data_entrega ?? '', 10, 'Data', erros, { obrigatorio: false }),
-    numeroFixo(pedido.valor_total ?? pedido.total, 12, 'Total do pedido', erros, { centavos: true }),
-    campo(referencia, 15, 'Referência', erros),
-  ].join('|');
+  const limite = (valor, tamanho, nome) => { if (valor && String(valor).length > tamanho) erros.push(`${nome} "${valor}" tem ${String(valor).length} caracteres; o SAP aceita ${tamanho}.`); };
+  const rep = codigo(representante?.codigo_representante_sap);
+  const cli = codigo(cliente?.codigo_sap);
+  if (!rep) erros.push('Representante sem código SAP.');
+  limite(rep, 3, 'Código SAP do representante');
+  if (!tipoOrdem) erros.push(`Tipo de pedido "${pedido.tipo_pedido ?? ''}" sem código SAP (Admin → Tipos de pedido).`);
+  limite(tipoOrdem, 4, 'Código SAP do tipo de pedido');
+  if (!cli) erros.push('Cliente sem código SAP.');
+  limite(cli, 10, 'Código SAP do cliente');
+  const numCliente = String(pedido.numero_interno ?? '').trim();
+  if (!numCliente) erros.push('Informe o número do pedido.');
+  limite(numCliente, 35, 'Número do pedido');
+  // Data de entrega sugerida (obrigatória no SAP): a de entrega do pedido; sem ela, a de faturamento.
+  const entrega = dataIso(pedido.data_entrega) ?? dataIso(pedido.data_faturamento);
+  if (!entrega) erros.push('Informe a data de entrega.');
+  const cond = codigo(condicao?.codigo_sap);
+  if (!cond) erros.push(`Condição de pagamento "${pedido.condicao_pagamento ?? ''}" sem código SAP (Admin → Condições de pagamento).`);
+  limite(cond, 4, 'Código SAP da condição de pagamento');
+  const obsNf = String(pedido.observacao ?? pedido.observacoes ?? '').trim() || null;
+  limite(obsNf, 1000, 'Observações para NF-e');
+  const frete = String(pedido.tipo_frete ?? '').trim().toUpperCase();
   if (!itens.length) erros.push('Pedido sem itens.');
-  const linhas = [h];
-  itens.forEach((item, index) => {
-    const nome = `item ${index + 1} (${item.descricao})`;
-    linhas.push([
-      'I',
-      String(index + 1).padStart(3, '0'),
-      campo(item.codigo, 20, `Código SAP do produto no ${nome}`, erros),
-      numeroFixo(item.quantidade, 10, `Quantidade no ${nome}`, erros),
-      numeroFixo(item.preco_unitario, 12, `Preço no ${nome}`, erros, { centavos: true }),
-      numeroFixo(item.valor_total, 12, `Total no ${nome}`, erros, { centavos: true }),
-    ].join('|'));
-  });
-  if (index999(itens)) erros.push('O layout aceita no máximo 999 itens.');
-  return { conteudo: `${linhas.join('\n')}\n`, erros };
+  if (itens.length > 999) erros.push('O SAP aceita no máximo 999 itens por pedido.');
+  const area = sapAreaVendas();
+  const objeto = {
+    versao_layout: VERSAO_LAYOUT,
+    id_portal: idPortal,
+    representante: rep,
+    data_hora_envio: agoraIso(),
+    tipo_ordem: tipoOrdem ?? '',
+    org_vendas: area.org_vendas,
+    canal: area.canal,
+    setor: area.setor,
+    cliente: cli,
+    recebedor: null,
+    num_pedido_cliente: numCliente,
+    data_pedido_cliente: dataIso(pedido.data_pedido_cliente),
+    data_entrega_desejada: entrega,
+    moeda: null,
+    incoterms1: /^[A-Z]{3}$/.test(frete) ? frete : null,
+    incoterms2: null,
+    cond_pagamento: cond || null,
+    // Observação interna fica só no CRM (promessa da tela); vai para o SAP só a observação da NF-e.
+    obs_interna: null,
+    obs_nf: obsNf,
+    obs_aprovacao: null,
+    itens: itens.map((item, index) => {
+      const nome = `item ${index + 1} (${item.descricao})`;
+      const material = codigo(item.codigo);
+      if (!material) erros.push(`Código SAP do produto não informado no ${nome}.`);
+      limite(material, 18, `Código SAP do produto no ${nome}`);
+      const quantidade = Number(item.quantidade);
+      const preco = round2(item.preco_unitario);
+      if (!(quantidade > 0)) erros.push(`Quantidade inválida no ${nome}.`);
+      if (!(preco > 0)) erros.push(`Preço inválido no ${nome}.`);
+      return {
+        seq_item: String(index + 1).padStart(3, '0'),
+        material,
+        quantidade,
+        unidade: null,
+        // Preço do portal já com o desconto do CRM (condição ZBTA manual no SAP).
+        preco_unitario: preco,
+        por: null,
+        unidade_preco: null,
+        data_entrega: null,
+        centro: null,
+      };
+    }),
+  };
+  return { objeto, conteudo: `${JSON.stringify(objeto, null, 2)}\n`, erros };
 }
-const index999 = (itens) => itens.length > 999;
 
 // ─── Envio ─────────────────────────────────────────────────────────────────
 
@@ -113,11 +160,14 @@ async function validarParaEnvio(conn, pedido) {
   const [[cliente]] = await conn.query('SELECT * FROM clientes WHERE id = ?', [pedido.cliente_id]);
   const [[representante]] = await conn.query('SELECT id, nome, codigo_representante_sap, ativo FROM usuarios WHERE id = ?', [pedido.vendedor_id]);
   const [[condicao]] = await conn.query('SELECT descricao, codigo_sap FROM condicoes_pagamento WHERE descricao = ? LIMIT 1', [pedido.condicao_pagamento]);
+  const [[tipo]] = await conn.query('SELECT codigo_sap FROM tipos_pedido WHERE descricao = ? LIMIT 1', [pedido.tipo_pedido]);
   const [itens] = await conn.query('SELECT * FROM pedido_itens WHERE pedido_id = ? ORDER BY id', [pedido.id]);
   if (!cliente?.ativo) problemas.push('Cliente inativo.');
   if (!representante?.ativo) problemas.push('Representante do pedido inativo.');
   if (!condicao) problemas.push(`Condição de pagamento "${pedido.condicao_pagamento}" não está mais cadastrada.`);
-  return { cliente, representante, condicao, itens, problemas };
+  // O código do representante gravado no pedido vale (gerente com vários códigos escolhe um por pedido).
+  if (representante && pedido.codigo_representante_sap) representante.codigo_representante_sap = pedido.codigo_representante_sap;
+  return { cliente, representante, condicao, tipoOrdem: tipo?.codigo_sap || null, itens, problemas };
 }
 
 // Envia o pedido ao SAP (grava o TXT na pasta de saída). Só pedidos aptos: regras reavaliadas
@@ -189,20 +239,28 @@ async function enviarComTrava(usuario, pedidoId) {
       }
     }
 
-    const { cliente, representante, condicao, itens, problemas } = await validarParaEnvio(conn, pedido);
-    const referencia = pedido.referencia_sap || referenciaDoPedido(pedido.id);
-    const { conteudo, erros } = montarTxtPedido({ pedido, cliente, representante, condicao, itens, referencia });
+    const { cliente, representante, condicao, tipoOrdem, itens, problemas } = await validarParaEnvio(conn, pedido);
+    // O id_portal é o mesmo em todas as tentativas (o SAP devolve DUPLICADO se a ordem já existir).
+    // Referência antiga (formato CRM do layout TXT) é trocada por um id_portal novo.
+    const jaTem = /^PVM\d{14}$/.test(pedido.referencia_sap ?? '');
+    const referencia = jaTem ? pedido.referencia_sap : 'PVM_PROVISORIO';
+    const { erros } = montarJsonPedido({ pedido, cliente, representante, condicao, tipoOrdem, itens, idPortal: referencia });
     problemas.push(...erros);
     if (problemas.length) {
       throw badRequest(`O pedido não pode ser enviado: ${problemas.join(' ')}`, { problemas, codigo: 'DADOS_INVALIDOS' });
     }
+    const idPortal = jaTem ? referencia : await novoIdPortal(conn);
+    const { conteudo } = montarJsonPedido({ pedido, cliente, representante, condicao, tipoOrdem, itens, idPortal });
     const tentativa = Number(anterior?.tentativa ?? 0) + 1;
-    const arquivo = `PED_${referencia}${tentativa > 1 ? `_T${tentativa}` : ''}.txt`;
-    if (!pedido.referencia_sap) await conn.query('UPDATE pedidos SET referencia_sap = ? WHERE id = ?', [referencia, pedido.id]);
+    const arquivo = nomeArquivoPedido(representante?.codigo_representante_sap, idPortal);
+    if (await existe(join(outboundDir(), arquivo))) {
+      throw conflict('O arquivo anterior deste pedido ainda está na pasta, aguardando o SAP. Não foi gerado outro arquivo.', { codigo: 'JA_NA_PASTA' });
+    }
+    if (!jaTem) await conn.query('UPDATE pedidos SET referencia_sap = ? WHERE id = ?', [idPortal, pedido.id]);
     const [r] = await conn.query(
       `INSERT INTO pedido_envios (pedido_id, referencia, tentativa, versao, arquivo, conteudo, hash_sha256, status, usuario_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'PREPARANDO', ?)`,
-      [pedido.id, referencia, tentativa, pedido.versao ?? 1, arquivo, conteudo, sha256(conteudo), usuario.id]);
+      [pedido.id, idPortal, tentativa, pedido.versao ?? 1, arquivo, conteudo, sha256(conteudo), usuario.id]);
     envio = { id: r.insertId, pedido_id: pedido.id, tentativa, arquivo, conteudo, status_anterior: pedido.status };
     await conn.commit();
   } catch (error) {
@@ -214,9 +272,9 @@ async function enviarComTrava(usuario, pedidoId) {
 
   // 2) Grava o arquivo de forma atômica (temporário + renomear).
   try {
-    await mkdir(outboundDir(), { recursive: true });
-    const temporario = join(outboundDir(), `.${envio.arquivo}.tmp`);
-    await writeFile(temporario, envio.conteudo, 'ascii');
+    // A pasta já existe na VPS (montada no container): o código não cria pastas.
+    const temporario = join(outboundDir(), `${envio.arquivo.replace(/\.json$/, '')}.tmp`);
+    await writeFile(temporario, envio.conteudo, 'utf8');
     await rename(temporario, join(outboundDir(), envio.arquivo));
   } catch (error) {
     // Arquivo não chegou à pasta: nada foi enviado. Registra a falha de comunicação.
@@ -231,7 +289,7 @@ async function enviarComTrava(usuario, pedidoId) {
   try {
     await conn.beginTransaction();
     await conn.query("UPDATE pedido_envios SET status = 'ENVIADO' WHERE id = ?", [envio.id]);
-    await conn.query("UPDATE pedidos SET status = 'TXT_GERADO', enviado_sap_em = CURRENT_TIMESTAMP, erro_mensagem = NULL, erro_detalhe = NULL WHERE id = ?", [envio.pedido_id]);
+    await conn.query("UPDATE pedidos SET status = 'TXT_GERADO', enviado_sap_em = CURRENT_TIMESTAMP, erro_mensagem = NULL, erro_detalhe = NULL, situacao_sap = NULL, situacao_sap_em = NULL WHERE id = ?", [envio.pedido_id]);
     await conn.query(
       `INSERT INTO integracao_logs
         (pedido_id, usuario_id, direcao, tipo, arquivo_nome, caminho_arquivo, payload_txt, resultado, status_anterior, status_novo)
@@ -286,21 +344,6 @@ export async function conferirEnvio(usuario, pedidoId, body) {
 }
 
 // ─── Retorno ───────────────────────────────────────────────────────────────
-
-function lerLinha(texto) {
-  const partes = texto.split('|');
-  const referencia = (partes[0] ?? '').trim();
-  const resultado = (partes[1] ?? '').trim().toUpperCase();
-  const numeroSap = (partes[2] ?? '').trim();
-  const mensagem = partes.slice(3).join('|').trim();
-  if (partes.length < 2) return { invalido: 'Formato inválido: esperado REFERENCIA|OK ou ERRO|NUMERO_SAP|mensagem.' };
-  if (!referencia) return { invalido: 'Linha sem referência do pedido.' };
-  if (!['OK', 'ERRO'].includes(resultado)) return { referencia, invalido: `Resultado "${partes[1] ?? ''}" desconhecido (esperado OK ou ERRO).` };
-  if (referencia.length > 40 || numeroSap.length > 40) return { referencia: referencia.slice(0, 40), invalido: 'Referência ou número SAP longo demais.' };
-  // Só confirma quando o SAP diz que criou o pedido E informa o número dele.
-  if (resultado === 'OK' && !numeroSap) return { referencia, invalido: 'Retorno OK sem o número do pedido no SAP: não dá para confirmar. Confira no SAP.' };
-  return { referencia, resultado, numeroSap: numeroSap || null, mensagem: mensagem || null };
-}
 
 const MENSAGEM_REJEICAO = (msg) => msg || 'O SAP recusou o pedido sem informar o motivo.';
 
@@ -374,31 +417,150 @@ async function aplicarLinha(conn, dados, hashLinha, usuarioId, arquivo, { forcar
   return { situacao: 'APLICADO', pedidoId: pedido.id, envioId };
 }
 
+const EVENTOS = ['CRIACAO', 'LIBERACAO', 'REMESSA', 'REMESSA_ELIMINADA', 'SAIDA_MERCADORIA', 'SAIDA_MERCADORIA_ESTORNO',
+  'FATURAMENTO', 'FATURAMENTO_ESTORNO', 'CANCELAMENTO'];
+const textoOuNull = (v, max) => (v == null || v === '' ? null : String(v).slice(0, max));
+const numeroOuNull = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+// Data e hora ISO com fuso (-03:00) → DATETIME local da operação.
+const dataHora = (v) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(String(v ?? '')) ? String(v).slice(0, 19).replace('T', ' ') : null);
+const textoMensagens = (msgs, tipos) => msgs.filter((m) => tipos.includes(m?.tipo)).map((m) => String(m.texto ?? '').trim()).filter(Boolean).join(' | ');
+
+// Um elemento da lista "pedidos" do status. Campo ausente = null / false / lista vazia (o SAP omite o que não tem valor).
+// O SAP hoje corta o nome do evento em 15 letras. Só os cortes sem ambiguidade são aceitos:
+// "SAIDA_MERCADORI" fica de fora, porque saída e estorno da saída chegam iguais (o SAP precisa mandar o nome inteiro).
+const EVENTOS_CORTADOS = { FATURAMENTO_EST: 'FATURAMENTO_ESTORNO', REMESSA_ELIMINA: 'REMESSA_ELIMINADA' };
+
+// Itens do evento (layout revisado): "qtd_remessa" na remessa, na saída e no estorno da saída; "qtd_faturada" no
+// faturamento e no seu estorno. Internamente vira "quantidade" (o nome da primeira versão, que continua aceito).
+const itensDoEvento = (itens) => (Array.isArray(itens) ? itens.slice(0, 999) : []).map((i) => {
+  if (!i || typeof i !== 'object' || i.quantidade != null) return i;
+  const q = i.qtd_remessa ?? i.qtd_faturada;
+  return q == null ? i : { ...i, quantidade: q };
+});
+
+function lerEvento(ev) {
+  if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return { invalido: 'Elemento da lista "pedidos" não é um objeto.' };
+  const idPortal = String(ev.id_portal ?? '').trim();
+  const eventoBruto = String(ev.evento ?? '').trim().toUpperCase();
+  const evento = EVENTOS_CORTADOS[eventoBruto] ?? eventoBruto;
+  const status = String(ev.status ?? '').trim().toUpperCase();
+  if (!idPortal) return { invalido: 'Evento sem id_portal.' };
+  if (idPortal.length > 35) return { referencia: idPortal.slice(0, 35), invalido: 'id_portal com mais de 35 caracteres.' };
+  if (eventoBruto === 'SAIDA_MERCADORI') {
+    return { referencia: idPortal, invalido: 'Evento "SAIDA_MERCADORI" veio cortado pelo SAP: não dá para saber se é saída de mercadoria ou estorno. O SAP precisa mandar o nome completo.' };
+  }
+  if (!EVENTOS.includes(evento)) return { referencia: idPortal, invalido: `Evento "${ev.evento ?? ''}" desconhecido.` };
+  const okCriacao = ['CRIADO', 'ERRO', 'DUPLICADO'];
+  if (evento === 'CRIACAO' ? !okCriacao.includes(status) : status !== 'OK') return { referencia: idPortal, invalido: `Status "${ev.status ?? ''}" inválido para o evento ${evento}.` };
+  const ordem = textoOuNull(ev.ordem_sap, 10);
+  if (evento === 'CRIACAO' && status !== 'ERRO' && !ordem) return { referencia: idPortal, invalido: 'Retorno de criação sem o número da ordem no SAP: não dá para confirmar. Confira no SAP.' };
+  const mensagens = Array.isArray(ev.mensagens) ? ev.mensagens.slice(0, 200).map((m) => ({
+    seq_item: textoOuNull(m?.seq_item, 3), tipo: textoOuNull(m?.tipo, 1), codigo: textoOuNull(m?.codigo, 25), texto: textoOuNull(m?.texto, 220),
+  })) : [];
+  return {
+    referencia: idPortal, evento, status, ordem,
+    dataHoraEvento: dataHora(ev.data_hora_evento),
+    documento: textoOuNull(ev.documento, 10),
+    dataDocumento: /^\d{4}-\d{2}-\d{2}$/.test(String(ev.data_documento ?? '')) ? ev.data_documento : null,
+    bloqueioCredito: ev.bloqueio_credito === true,
+    bloqueioRemessa: textoOuNull(ev.bloqueio_remessa, 2),
+    bloqueioFaturamento: textoOuNull(ev.bloqueio_faturamento, 2),
+    incompleto: ev.incompleto === true,
+    valorLiquido: numeroOuNull(ev.valor_liquido),
+    moeda: textoOuNull(ev.moeda, 5),
+    nfNumero: textoOuNull(ev.nf_numero, 9), nfSerie: textoOuNull(ev.nf_serie, 3), nfChave: textoOuNull(ev.nf_chave, 44),
+    valorNf: numeroOuNull(ev.valor_nf),
+    itens: itensDoEvento(ev.itens),
+    mensagens,
+    // Para a criação, o mesmo formato do retorno antigo (OK/ERRO + número + mensagem).
+    resultado: evento === 'CRIACAO' ? (status === 'ERRO' ? 'ERRO' : 'OK') : 'OK',
+    numeroSap: ordem,
+    mensagem: (status === 'ERRO' ? textoMensagens(mensagens, ['E']) : '') || textoMensagens(mensagens, ['E', 'W', 'I']) || null,
+  };
+}
+
+async function gravarEvento(conn, pedidoId, d, hash, arquivo) {
+  const [r] = await conn.query(
+    `INSERT IGNORE INTO sap_eventos (pedido_id, id_portal, ordem_sap, evento, status, data_hora_evento, documento, data_documento,
+       bloqueio_credito, bloqueio_remessa, bloqueio_faturamento, incompleto, valor_liquido, moeda, nf_numero, nf_serie, nf_chave,
+       valor_nf, itens, mensagens, arquivo, hash_evento)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [pedidoId, d.referencia, d.ordem, d.evento, d.status, d.dataHoraEvento, d.documento, d.dataDocumento, d.bloqueioCredito ? 1 : 0,
+      d.bloqueioRemessa, d.bloqueioFaturamento, d.incompleto ? 1 : 0, d.valorLiquido, d.moeda, d.nfNumero, d.nfSerie, d.nfChave,
+      d.valorNf, JSON.stringify(d.itens), JSON.stringify(d.mensagens), arquivo.slice(0, 180), hash]);
+  return r.affectedRows > 0;
+}
+
+// Aplica um evento do status. Devolve { situacao, pedidoId, envioId, observacao }.
+async function aplicarEvento(conn, d, hash, usuarioId, arquivo) {
+  const alvo = await localizarPedido(conn, d.referencia);
+  if (alvo.ambiguo) return { situacao: 'AMBIGUO', observacao: `${alvo.ambiguo} pedidos enviados com o número ${d.referencia}. Retorno não aplicado.` };
+  if (!alvo.id) return { situacao: 'SEM_PEDIDO', observacao: 'Nenhum pedido enviado com esta referência.' };
+  const [[jaTem]] = await conn.query('SELECT id FROM sap_eventos WHERE hash_evento = ?', [hash]);
+  if (jaTem) return { situacao: 'JA_APLICADO', pedidoId: alvo.id, observacao: 'Evento já recebido antes; nada foi alterado.' };
+
+  if (d.evento === 'CRIACAO') {
+    const r = await aplicarLinha(conn, d, hash, usuarioId, arquivo);
+    if (['APLICADO', 'JA_APLICADO'].includes(r.situacao) && d.status !== 'ERRO') {
+      await gravarEvento(conn, r.pedidoId, d, hash, arquivo);
+      await atualizarResumo(conn, r.pedidoId);
+    } else if (r.situacao === 'APLICADO') {
+      await gravarEvento(conn, r.pedidoId, d, hash, arquivo);
+    }
+    if (r.situacao === 'APLICADO' && d.valorLiquido != null) await conn.query('UPDATE pedidos SET valor_liquido_sap = ? WHERE id = ?', [d.valorLiquido, r.pedidoId]);
+    return r;
+  }
+
+  // Eventos posteriores (liberação, remessas, saídas, faturas, estornos, cancelamento): só depois da criação.
+  const [[pedido]] = await conn.query('SELECT id, status FROM pedidos WHERE id = ? FOR UPDATE', [alvo.id]);
+  if (!['IMPORTADO', 'CANCELADO'].includes(pedido.status)) {
+    return { situacao: 'CONFLITO', pedidoId: pedido.id, observacao: `Evento ${d.evento} recebido com o pedido em ${pedido.status}, antes da confirmação da criação no SAP.` };
+  }
+  await gravarEvento(conn, pedido.id, d, hash, arquivo);
+  if (d.evento === 'CANCELAMENTO' && pedido.status !== 'CANCELADO') {
+    await conn.query("UPDATE pedidos SET status = 'CANCELADO' WHERE id = ?", [pedido.id]);
+    await registrarEvento(conn, pedido.id, usuarioId, 'CANCELADO_SAP', { de: pedido.status, para: 'CANCELADO', detalhe: d.mensagem ?? 'Ordem cancelada no SAP.' });
+  }
+  await atualizarResumo(conn, pedido.id);
+  return { situacao: 'APLICADO', pedidoId: pedido.id };
+}
+
+async function registrarLinha(conn, { nome, linha, conteudo, hashArquivo, hashLinha, d, r, usuarioId }) {
+  const [ins] = await conn.query(
+    `INSERT INTO sap_retornos (arquivo, linha, conteudo, hash_arquivo, hash_linha, referencia, resultado, numero_sap, mensagem,
+                               pedido_id, envio_id, situacao, observacao, usuario_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [nome, linha, conteudo.slice(0, 2000), hashArquivo, hashLinha, d.referencia?.slice(0, 40) ?? null, d.resultado ?? null,
+      d.numeroSap ?? null, d.mensagem?.slice(0, 1000) ?? null, r.pedidoId ?? null, r.envioId ?? null, r.situacao,
+      r.observacao?.slice(0, 1000) ?? null, usuarioId]);
+  return ins.insertId;
+}
+
 async function processarArquivo(caminho, nome, usuarioId) {
   const pool = getPool();
   const bruto = await readFile(caminho);
   const hashArquivo = sha256(bruto);
-  const linhas = bruto.toString('utf8').replace(/^﻿/, '').split(/\r?\n/);
+  let json;
+  try { json = JSON.parse(bruto.toString('utf8').replace(/^\uFEFF/, '')); } catch { json = null; }
+  if (!json || !Array.isArray(json.pedidos)) {
+    const r = { situacao: 'INVALIDO', observacao: json ? 'Arquivo sem a lista "pedidos".' : 'Arquivo não é um JSON válido.' };
+    const id = await registrarLinha(pool, { nome, linha: 1, conteudo: bruto.toString('utf8'), hashArquivo, hashLinha: sha256(`${hashArquivo}|arquivo`), d: {}, r, usuarioId });
+    return { hashArquivo, invalido: true, resultados: [{ linha: 1, id, ...r }] };
+  }
   const resultados = [];
-  for (let i = 0; i < linhas.length; i += 1) {
-    const texto = linhas[i].trim();
-    if (!texto) continue;
-    const dados = lerLinha(texto);
-    dados.linhaOriginal = texto.slice(0, 2000);
-    const hashLinha = sha256(`${dados.referencia ?? ''}|${dados.resultado ?? ''}|${dados.numeroSap ?? ''}|${dados.mensagem ?? ''}`);
+  for (let i = 0; i < json.pedidos.length; i += 1) {
+    const ev = json.pedidos[i];
+    const d = lerEvento(ev);
+    const conteudo = JSON.stringify(ev ?? null);
+    d.linhaOriginal = conteudo.slice(0, 2000);
+    // Mesmo evento = mesmo id_portal, evento, status, documento, ordem e momento: não duplica.
+    const hashLinha = sha256([d.referencia, d.evento, d.status, d.documento, d.ordem, d.dataHoraEvento].map((x) => x ?? '').join('|'));
     const conn = await pool.getConnection();
     let r;
     try {
       await conn.beginTransaction();
-      r = dados.invalido ? { situacao: 'INVALIDO', observacao: dados.invalido } : await aplicarLinha(conn, dados, hashLinha, usuarioId, nome);
-      const [ins] = await conn.query(
-        `INSERT INTO sap_retornos (arquivo, linha, conteudo, hash_arquivo, hash_linha, referencia, resultado, numero_sap, mensagem,
-                                   pedido_id, envio_id, situacao, observacao, usuario_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [nome, i + 1, dados.linhaOriginal, hashArquivo, hashLinha, dados.referencia?.slice(0, 40) ?? null, dados.resultado ?? null,
-          dados.numeroSap ?? null, dados.mensagem?.slice(0, 1000) ?? null, r.pedidoId ?? null, r.envioId ?? null, r.situacao,
-          r.observacao ?? null, usuarioId]);
-      r.id = ins.insertId;
+      r = d.invalido ? { situacao: 'INVALIDO', observacao: d.invalido } : await aplicarEvento(conn, d, hashLinha, usuarioId, nome);
+      r.id = await registrarLinha(conn, { nome, linha: i + 1, conteudo, hashArquivo, hashLinha, d, r, usuarioId });
       await conn.commit();
     } catch (error) {
       await conn.rollback().catch(() => {});
@@ -411,15 +573,53 @@ async function processarArquivo(caminho, nome, usuarioId) {
   return { hashArquivo, resultados };
 }
 
-async function arquivar(caminho, nome, ids) {
-  const destinoDir = join(inboundDir(), 'processados');
-  await mkdir(destinoDir, { recursive: true });
+// Move o status lido para retorno/processados (ou retorno/com_erro, se não pôde ser importado).
+async function arquivar(caminho, nome, ids, destino = 'processados') {
   const guardado = `${String(Date.now())}_${nome}`;
-  await rename(caminho, join(destinoDir, guardado));
-  if (ids.length) await getPool().query('UPDATE sap_retornos SET arquivo_guardado = ? WHERE id IN (?)', [`processados/${guardado}`, ids]);
+  await rename(caminho, join(inboundDir(), destino, guardado));
+  if (ids.length) await getPool().query('UPDATE sap_retornos SET arquivo_guardado = ? WHERE id IN (?)', [`${destino}/${guardado}`, ids]);
 }
 
-const NOME_RETORNO = /^[A-Za-z0-9_.-]{1,150}\.txt$/i;
+const NOME_RETORNO = /^[A-Za-z0-9_.-]{1,150}\.json$/i;
+const PASTAS_RETORNO = ['', 'processados', 'com_erro'];
+
+async function exigirPastas(pastas) {
+  for (const p of pastas) {
+    if (!(await existe(p))) throw new HttpError(503, `Pasta da integração com o SAP não encontrada: ${p}. Confira o SAP_DIR e a montagem da pasta.`, { codigo: 'PASTA_AUSENTE' });
+  }
+}
+
+// Pedidos enviados: o arquivo saiu de "pendentes" → o PO pegou ("Recebido pelo SAP");
+// foi para "com_erro" → o PO não conseguiu ler ou transmitir: o pedido volta para correção e reenvio.
+async function verificarPastaEnvio(usuarioId) {
+  const pool = getPool();
+  const [envios] = await pool.query(
+    `SELECT e.id, e.pedido_id, e.arquivo, e.tentativa FROM pedido_envios e JOIN pedidos p ON p.id = e.pedido_id
+      WHERE e.status = 'ENVIADO' AND p.status = 'TXT_GERADO' AND p.situacao_sap IS NULL
+        AND e.tentativa = (SELECT MAX(x.tentativa) FROM pedido_envios x WHERE x.pedido_id = e.pedido_id)`);
+  for (const e of envios) {
+    if (await existe(join(outboundDir(), e.arquivo))) continue;
+    if (await existe(join(erroPoDir(), e.arquivo))) {
+      const msg = 'O SAP não conseguiu ler o arquivo do pedido. Confira os dados e envie de novo; se repetir, avise o administrador.';
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        await conn.query("UPDATE pedido_envios SET status = 'REJEITADO', mensagem = ? WHERE id = ?", [msg, e.id]);
+        await conn.query("UPDATE pedidos SET status = 'ERRO_SAP', erro_mensagem = ?, erro_detalhe = ?, processado_sap_em = CURRENT_TIMESTAMP WHERE id = ? AND status = 'TXT_GERADO'",
+          [msg, `Arquivo ${e.arquivo} foi para a pasta com_erro.`, e.pedido_id]);
+        await registrarEvento(conn, e.pedido_id, usuarioId, 'REJEITADO_SAP', { de: 'TXT_GERADO', para: 'ERRO_SAP', detalhe: `Tentativa ${e.tentativa}: arquivo em com_erro.` });
+        await conn.commit();
+      } catch (error) {
+        await conn.rollback().catch(() => {});
+        throw error;
+      } finally {
+        conn.release();
+      }
+    } else {
+      await pool.query("UPDATE pedidos SET situacao_sap = 'RECEBIDO', situacao_sap_em = NOW() WHERE id = ? AND status = 'TXT_GERADO' AND situacao_sap IS NULL", [e.pedido_id]);
+    }
+  }
+}
 
 // Processa todos os arquivos da pasta de retorno (ou um só). Uma execução por vez.
 export async function processarRetornos({ usuarioId = null, somente = null } = {}) {
@@ -428,7 +628,8 @@ export async function processarRetornos({ usuarioId = null, somente = null } = {
   const [[{ ok }]] = await trava.query("SELECT GET_LOCK('crm_sap_retornos', 0) AS ok");
   if (!ok) { trava.release(); throw conflict('Outro processamento de retornos está em andamento.'); }
   try {
-    await mkdir(inboundDir(), { recursive: true });
+    await exigirPastas(PASTAS_RETORNO.map((p) => join(inboundDir(), p)));
+    if (!somente) await verificarPastaEnvio(usuarioId);
     const nomes = somente ? [somente]
       : (await readdir(inboundDir(), { withFileTypes: true })).filter((d) => d.isFile() && NOME_RETORNO.test(d.name)).map((d) => d.name).sort();
     const arquivos = [];
@@ -436,7 +637,8 @@ export async function processarRetornos({ usuarioId = null, somente = null } = {
       const caminho = join(inboundDir(), nome);
       if (!(await existe(caminho))) throw notFound(`Arquivo ${nome} não encontrado na pasta de retorno.`);
       const r = await processarArquivo(caminho, nome, usuarioId);
-      await arquivar(caminho, nome, r.resultados.map((x) => x.id)).catch(() => {});
+      await arquivar(caminho, nome, r.resultados.map((x) => x.id), r.invalido ? 'com_erro' : 'processados')
+        .catch((error) => console.error(`[${new Date().toISOString()}] não foi possível mover o retorno ${nome}: ${error?.code ?? error?.message}`));
       arquivos.push({ arquivo: nome, linhas: r.resultados });
     }
     return { arquivos };
@@ -480,10 +682,16 @@ export async function painelIntegracao(usuario, searchParams) {
       WHERE e.tentativa = (SELECT MAX(x.tentativa) FROM pedido_envios x WHERE x.pedido_id = e.pedido_id)
         AND (e.status IN ('PREPARANDO','INCERTO','FALHA') OR (e.status = 'ENVIADO' AND p.status = 'TXT_GERADO'))
       ORDER BY e.atualizado_em DESC LIMIT 300`);
-  let pendentesPasta = [];
-  try {
-    pendentesPasta = (await readdir(inboundDir(), { withFileTypes: true })).filter((d) => d.isFile() && NOME_RETORNO.test(d.name)).map((d) => d.name);
-  } catch { /* pasta ainda não existe */ }
+  const arquivosEm = async (pasta) => {
+    try { return (await readdir(pasta, { withFileTypes: true })).filter((d) => d.isFile() && NOME_RETORNO.test(d.name)).map((d) => d.name); } catch { return null; }
+  };
+  const pendentesPasta = (await arquivosEm(inboundDir())) ?? [];
+  const pastas = {
+    aguardando_sap: await arquivosEm(outboundDir()),
+    erro_po: await arquivosEm(erroPoDir()),
+    retorno_a_importar: pendentesPasta,
+    retorno_com_erro: await arquivosEm(join(inboundDir(), 'com_erro')),
+  };
   const [[cont]] = await pool.query(
     "SELECT COUNT(*) AS n FROM sap_retornos WHERE situacao IN ('SEM_PEDIDO','AMBIGUO','INVALIDO','CONFLITO') AND conferido_em IS NULL");
   return {
@@ -491,7 +699,11 @@ export async function painelIntegracao(usuario, searchParams) {
     envios,
     pendentes_pasta: pendentesPasta,
     pendencias_retorno: Number(cont.n),
-    pastas: { saida: outboundDir(), retorno: inboundDir() },
+    pastas: { saida: outboundDir(), retorno: inboundDir(), lidos: lidosDir(), com_erro: erroPoDir() },
+    situacao_pastas: Object.fromEntries(Object.entries(pastas).map(([k, v]) => [k, v == null ? null : v.length])),
+    arquivos_com_erro: [...(pastas.erro_po ?? []).map((n) => ({ pasta: 'com_erro', arquivo: n })), ...(pastas.retorno_com_erro ?? []).map((n) => ({ pasta: 'retorno/com_erro', arquivo: n }))].slice(0, 100),
+    area_vendas: sapAreaVendas(),
+    layout: VERSAO_LAYOUT,
     automatico: intervaloRetornoSeg() > 0 ? `a cada ${intervaloRetornoSeg()} s` : 'desligado',
   };
 }

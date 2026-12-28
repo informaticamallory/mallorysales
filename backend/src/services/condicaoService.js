@@ -133,3 +133,25 @@ export async function salvarConfigRepetir(usuario, body) {
   });
   return obterConfigRepetir(usuario);
 }
+
+// ── Tipos de pedido: código SAP do tipo de ordem (integração JSON) ──────────
+
+export async function listarTiposPedido(usuario) {
+  exigirAdmin(usuario);
+  const [rows] = await getPool().query('SELECT id, descricao, codigo_sap, ativo FROM tipos_pedido ORDER BY ordem, descricao');
+  return { tipos: rows.map((r) => ({ id: r.id, descricao: r.descricao, codigo_sap: r.codigo_sap ?? null, ativo: Boolean(r.ativo) })) };
+}
+
+export async function alterarCodigoTipoPedido(usuario, id, body) {
+  exigirAdmin(usuario);
+  const codigo = texto(body?.codigo_sap).toUpperCase();
+  if (!/^[A-Z0-9]{1,4}$/.test(codigo)) throw badRequest('Código SAP do tipo de pedido: de 1 a 4 letras ou números (ex.: ZBNA).');
+  await withTransaction(async (conn) => {
+    const [[atual]] = await conn.query('SELECT id, descricao, codigo_sap FROM tipos_pedido WHERE id = ? FOR UPDATE', [id]);
+    if (!atual) throw notFound('Tipo de pedido não encontrado.');
+    if ((atual.codigo_sap ?? '') === codigo) return;
+    await conn.query('UPDATE tipos_pedido SET codigo_sap = ? WHERE id = ?', [codigo, atual.id]);
+    await registrarEvento(conn, usuario, 'tipo_pedido', atual.id, 'ALTERADO', { codigo_sap: atual.codigo_sap }, { codigo_sap: codigo });
+  });
+  return listarTiposPedido(usuario);
+}

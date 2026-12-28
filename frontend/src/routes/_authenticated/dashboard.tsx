@@ -46,7 +46,7 @@ type Aba = (typeof ABAS)[number]["chave"];
 // Filtros que cada aba não usa (a tela avisa quando um deles está preenchido).
 const IGNORADOS: Record<Aba, ChaveFiltro[]> = { resumo: [], pedidos: ["produto_id"], clientes: [], produtos: [], metas: [] };
 
-const VALOR_FATURADO = "Valor faturado: indisponível (sem retorno de faturamento do SAP)";
+const VALOR_FATURADO = "Valor faturado: notas fiscais informadas pelo SAP, sem as estornadas";
 
 function DashboardPage() {
   const { search, filtros, atualizar } = useFiltrosNaUrl("/dashboard");
@@ -135,7 +135,8 @@ function AbaResumo({ filtros }: { filtros: FiltrosPainel }) {
         <Card rotulo="Ticket médio" valor={c ? fmtMoney(c.ticket_medio) : "—"} />
         <Card rotulo="Clientes compradores" valor={c ? String(c.clientes_compradores) : "—"} detalhe={c ? `${fmtNum(c.quantidade)} unidades` : undefined} />
       </Cards>
-      <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"><i className="ri-information-line mr-1" />{VALOR_FATURADO}.</p>
+      <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"><i className="ri-receipt-line mr-1" />
+        Valor faturado: <b>{c ? fmtMoney(c.valor_faturado ?? 0) : "—"}</b>{c?.pedidos_com_faturamento ? ` em ${c.pedidos_com_faturamento} pedido(s)` : ""} ({VALOR_FATURADO.replace("Valor faturado: ", "")}).</p>
       <NoAparelhoResumo de={filtros.de} ate={filtros.ate} clienteId={filtros.cliente_id} compacto />
       <Grafico titulo="Evolução do valor em pedidos" subtitulo={`Por ${gran === "dia" ? "dia" : gran === "semana" ? "semana" : "mês"} — ${dataBr(filtros.de)} a ${dataBr(filtros.ate)}`}
         carregando={isLoading && !data} vazio={!c?.pedidos}>
@@ -178,7 +179,7 @@ function AbaPedidos({ filtros }: { filtros: FiltrosPainel }) {
         <Card rotulo="Documentos no período" valor={t ? String(t.documentos) : "—"} detalhe="Pedidos e orçamentos, todas as situações" />
         <Card rotulo="Entram no realizado" valor={t ? String(t.documentos_que_contam) : "—"} destaque detalhe="Aguardando envio, enviado ou confirmado" />
         <Card rotulo="Não entram" valor={t ? String(t.documentos - t.documentos_que_contam) : "—"} detalhe="Rascunho, aprovação, rejeitado, cancelado, orçamento" />
-        <Card rotulo="Valor em pedidos" valor={t ? fmtMoney(t.valor_que_conta) : "—"} detalhe={VALOR_FATURADO} />
+        <Card rotulo="Valor em pedidos" valor={t ? fmtMoney(t.valor_que_conta) : "—"} detalhe="Itens dos pedidos que contam" />
       </Cards>
       <Grafico titulo="Documentos por situação" subtitulo="Verde = entra no realizado. Clique numa barra para abrir a Carteira de Pedidos com este filtro."
         carregando={isLoading && !data} vazio={grafico.length === 0} altura={grafico.length > 6 ? "h-80" : "h-64"}>

@@ -262,7 +262,7 @@ export async function fichaCliente(usuario, clienteId) {
   const retornos = await listarRetornosBase(conn, { clienteId: cliente.id, hoje, limite: 100, incluirFechados: true });
   const pedidosEscopo = filtroCarteiraPedidos(usuario, 'p');
   const [pedidos] = await conn.query(
-    `SELECT p.id, p.numero_interno, p.numero_sap, p.status, p.valor_total, p.pedido_orcamento, p.data_faturamento, p.condicao_pagamento,
+    `SELECT p.id, p.numero_interno, p.numero_sap, p.status, p.situacao_sap, p.valor_total, p.pedido_orcamento, p.data_faturamento, p.condicao_pagamento,
             p.validade_orcamento, p.orcamento_origem_id, p.repete_pedido_id, p.pedido_convertido_id,
             COALESCE(p.created_at, p.criado_em) AS created_at
        FROM pedidos p WHERE p.cliente_id = ? ${pedidosEscopo.sql ? `AND ${pedidosEscopo.sql}` : ''}

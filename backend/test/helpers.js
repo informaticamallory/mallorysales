@@ -2,7 +2,7 @@
 // no MySQL configurado (TEST_DB_HOST/PORT/USER/PASSWORD ou DB_*), e o apaga no final.
 // Nunca toca em bancos com outro prefixo.
 import mysql from 'mysql2/promise';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -46,6 +46,8 @@ export async function conexaoBanco(nome) {
 // Sobe a API (com banco já migrado) numa porta livre e devolve um cliente HTTP.
 export async function subirApi(nomeBanco) {
   const sapDir = await mkdtemp(join(tmpdir(), 'crm-sap-'));
+  // Mesma estrutura da pasta /pedidos da VPS (o código não cria pastas).
+  for (const p of ['pendentes', 'processados', 'com_erro', 'retorno/processados', 'retorno/com_erro']) await mkdir(join(sapDir, p), { recursive: true });
   const base = configBase();
   Object.assign(process.env, {
     DB_HOST: base.host, DB_PORT: String(base.port), DB_USER: base.user, DB_PASSWORD: base.password,

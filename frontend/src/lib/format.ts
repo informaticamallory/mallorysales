@@ -55,8 +55,23 @@ export const ETAPAS_ORCAMENTO = [
 ] as const;
 
 // Situação para exibir: orçamento em aberto mostra a etapa da negociação.
-export function situacaoDoPedido(p: { status: unknown; etapa_orcamento?: string | null }) {
+// Situação que o SAP informou (integração JSON). Bloqueio aparece como "Em análise no SAP", com alerta, sem assustar.
+export const SITUACAO_SAP: Record<string, { label: string; color: string; icone: string }> = {
+  RECEBIDO: { label: "Recebido pelo SAP", color: "bg-blue-100 text-blue-700", icone: "ri-inbox-archive-line" },
+  CRIADO: { label: "Criado no SAP", color: "bg-emerald-100 text-emerald-700", icone: "ri-checkbox-circle-line" },
+  EM_ANALISE: { label: "Em análise no SAP", color: "bg-amber-100 text-amber-800", icone: "ri-alert-line" },
+  LIBERADO: { label: "Liberado", color: "bg-emerald-100 text-emerald-700", icone: "ri-lock-unlock-line" },
+  EM_ENTREGA: { label: "Em entrega", color: "bg-emerald-100 text-emerald-700", icone: "ri-truck-line" },
+  FATURADO: { label: "Faturado", color: "bg-emerald-100 text-emerald-700", icone: "ri-receipt-line" },
+  CANCELADO: { label: "Cancelado no SAP", color: "bg-slate-200 text-slate-600", icone: "ri-close-circle-line" },
+};
+
+export function situacaoDoPedido(p: { status: unknown; etapa_orcamento?: string | null; situacao_sap?: string | null }) {
   const st = getPedidoStatus(String(p.status ?? ""));
+  const sap = p.situacao_sap ? SITUACAO_SAP[p.situacao_sap] : undefined;
+  if (sap && (["TXT_GERADO", "ENVIADO_SAP", "IMPORTADO"].includes(st.key) || (st.key === "CANCELADO" && p.situacao_sap === "CANCELADO"))) {
+    return { ...st, label: sap.label, color: sap.color, icone: sap.icone };
+  }
   if (st.key !== "ORCAMENTO" || !p.etapa_orcamento) return st;
   return { ...st, label: ETAPAS_ORCAMENTO.find((e) => e.key === p.etapa_orcamento)?.label ?? st.label };
 }

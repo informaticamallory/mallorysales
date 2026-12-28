@@ -31,7 +31,7 @@ export type FiltrosResposta = {
 export type PontoEvolucao = { chave: string; rotulo: string; valor: number; pedidos: number; quantidade: number };
 export type ResumoIndicadores = {
   filtros: FiltrosResposta;
-  cards: { valor: number; pedidos: number; ticket_medio: number; clientes_compradores: number; quantidade: number };
+  cards: { valor: number; pedidos: number; ticket_medio: number; clientes_compradores: number; quantidade: number; valor_faturado?: number; pedidos_com_faturamento?: number };
   pedidos_fora_do_realizado: number;
   evolucao: { granularidade: "dia" | "semana" | "mes"; pontos: PontoEvolucao[] };
   valor_faturado: Indisponivel;

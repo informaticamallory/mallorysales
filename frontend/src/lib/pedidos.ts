@@ -71,7 +71,26 @@ export type Pedido = {
   pedido_convertido_id?: number | null;
   regras_resultado?: Avaliacao | null;
   revalidacao?: Revalidacao | null;
+  data_pedido_cliente?: string | null;
+  situacao_sap?: SituacaoSap | null;
+  valor_faturado_sap?: number | string | null;
   created_at: string;
+};
+
+// Integração SAP em JSON (layout 1.0): situação resumida e acompanhamento a partir dos eventos do SAP.
+export type SituacaoSap = "RECEBIDO" | "CRIADO" | "EM_ANALISE" | "LIBERADO" | "EM_ENTREGA" | "FATURADO" | "CANCELADO";
+export type MensagemSap = { seq_item: string | null; tipo: string | null; codigo: string | null; texto: string | null };
+export type AcompanhamentoSap = {
+  situacao: SituacaoSap | null;
+  ordem_sap: string | null;
+  bloqueios: { credito: boolean; remessa: string | null; faturamento: string | null; incompleto: boolean } | null;
+  em_analise: boolean;
+  valor_liquido: number | null;
+  valor_faturado: number;
+  itens: Record<string, { item_sap?: string | null; qtd_pedida?: number | null; qtd_confirmada?: number | null; preco_aplicado?: number | null; data_confirmada?: string | null; motivo_recusa?: string | null; qtd_entregue: number; qtd_faturada: number }>;
+  remessas: { documento: string; data: string | null; eliminada: boolean; saida: string | null }[];
+  notas: { documento: string; data: string | null; nf_numero: string | null; nf_serie: string | null; nf_chave: string | null; valor_liquido: number | null; valor_nf: number | null; estornada: boolean }[];
+  eventos: { id: number; evento: string; status: string; data_hora_evento: string | null; documento: string | null; ordem_sap: string | null; valor_liquido: number | null; nf_numero: string | null; nf_serie: string | null; bloqueio_credito: boolean; bloqueio_remessa: string | null; bloqueio_faturamento: string | null; incompleto: boolean; mensagens: MensagemSap[] }[];
 };
 
 export type Evento = { id: number; evento: string; versao: number | null; status_anterior: string | null; status_novo: string | null; detalhe: string | null; criado_em: string; usuario_nome: string | null };
@@ -93,6 +112,7 @@ export type PedidoCompleto = Pedido & {
   aprovacoes: AprovacaoPedido[];
   envios: EnvioPedido[];
   orcamento_origem: { id: number; numero_interno: string | null } | null;
+  acompanhamento_sap?: AcompanhamentoSap | null;
   pode_editar: boolean;
   pode_enviar: boolean;
   pode_cancelar: boolean;
