@@ -193,6 +193,15 @@
 .dark .border-sky-50, .dark .border-sky-200, .dark .border-blue-200 { border-color: rgb(14 165 233 / 0.35); }
 .dark .text-violet-700, .dark .text-violet-800 { color: rgb(196 181 253); }
 .dark .text-sky-700, .dark .text-sky-800, .dark .text-sky-900 { color: rgb(125 211 252); }
+/* Situações do SAP (uma cor por etapa) no modo escuro */
+.dark .bg-indigo-100 { background-color: rgb(99 102 241 / 0.2); }
+.dark .text-indigo-700 { color: rgb(165 180 252); }
+.dark .bg-teal-100 { background-color: rgb(20 184 166 / 0.16); }
+.dark .text-teal-700 { color: rgb(94 234 212); }
+.dark .bg-cyan-100 { background-color: rgb(6 182 212 / 0.16); }
+.dark .text-cyan-700 { color: rgb(103 232 249); }
+.dark .bg-fuchsia-100 { background-color: rgb(217 70 239 / 0.18); }
+.dark .text-fuchsia-700 { color: rgb(240 171 252); }
 .dark .recharts-default-tooltip { background-color: hsl(var(--popover)) !important; border-color: hsl(var(--border)) !important; color: hsl(var(--foreground)); }
 .recharts-default-tooltip { border-radius: 10px; }
 /* Faixa que destaca a barra sob o mouse: suave nos dois temas (o padrão #ccc fica estourado no escuro). */

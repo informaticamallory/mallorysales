@@ -56,14 +56,15 @@ export const ETAPAS_ORCAMENTO = [
 
 // Situação para exibir: orçamento em aberto mostra a etapa da negociação.
 // Situação que o SAP informou (integração JSON). Bloqueio aparece como "Em análise no SAP", com alerta, sem assustar.
+// Uma cor por etapa; verde só no Faturado (fim do caminho).
 export const SITUACAO_SAP: Record<string, { label: string; color: string; icone: string }> = {
   RECEBIDO: { label: "Recebido pelo SAP", color: "bg-blue-100 text-blue-700", icone: "ri-inbox-archive-line" },
-  CRIADO: { label: "Criado no SAP", color: "bg-emerald-100 text-emerald-700", icone: "ri-checkbox-circle-line" },
+  CRIADO: { label: "Criado no SAP", color: "bg-indigo-100 text-indigo-700", icone: "ri-checkbox-circle-line" },
   EM_ANALISE: { label: "Em análise no SAP", color: "bg-amber-100 text-amber-800", icone: "ri-alert-line" },
-  LIBERADO: { label: "Liberado", color: "bg-emerald-100 text-emerald-700", icone: "ri-lock-unlock-line" },
-  EM_ENTREGA: { label: "Remessa criada", color: "bg-emerald-100 text-emerald-700", icone: "ri-truck-line" },
-  EM_FATURAMENTO: { label: "Em faturamento", color: "bg-emerald-100 text-emerald-700", icone: "ri-file-list-3-line" },
-  FATURADO: { label: "Faturado", color: "bg-emerald-100 text-emerald-700", icone: "ri-receipt-line" },
+  LIBERADO: { label: "Liberado", color: "bg-teal-100 text-teal-700", icone: "ri-lock-unlock-line" },
+  EM_ENTREGA: { label: "Remessa criada", color: "bg-cyan-100 text-cyan-700", icone: "ri-truck-line" },
+  EM_FATURAMENTO: { label: "Em faturamento", color: "bg-fuchsia-100 text-fuchsia-700", icone: "ri-file-list-3-line" },
+  FATURADO: { label: "Faturado", color: "bg-emerald-600 text-white", icone: "ri-receipt-line" },
   CANCELADO: { label: "Cancelado no SAP", color: "bg-slate-200 text-slate-600", icone: "ri-close-circle-line" },
 };
 
