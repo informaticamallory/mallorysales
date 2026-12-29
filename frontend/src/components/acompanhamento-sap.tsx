@@ -1,6 +1,7 @@
 // Acompanhamento do pedido no SAP (integração JSON, layout 1.0): alerta de análise, linha do tempo,
 // quantidades por item, notas fiscais e mensagens técnicas do SAP. Os dados vêm de pedido.acompanhamento_sap.
 import { toast } from "sonner";
+import { usuarioDaSessaoLocal } from "@/integrations/supabase/client";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { dataHoraBr, type AcompanhamentoSap, type PedidoCompleto } from "@/lib/pedidos";
 
@@ -25,7 +26,7 @@ function rotuloEvento(e: AcompanhamentoSap["eventos"][number]) {
   return EVENTO_SAP[e.evento]?.label ?? e.evento;
 }
 
-// Aviso discreto (opção A aprovada): faixa neutra, só o ícone em âmbar; o motivo do bloqueio fica em "Ver detalhes".
+// Aviso discreto (opção A aprovada): faixa neutra, só o ícone em âmbar; o motivo do bloqueio fica em "Ver detalhes" (só o Admin vê).
 export function AlertaAnaliseSap({ a }: { a: AcompanhamentoSap }) {
   if (!a.em_analise) return null;
   return (
@@ -139,7 +140,8 @@ export function PainelAcompanhamentoSap({ p }: { p: PedidoCompleto }) {
         </div>
       )}
 
-      {mensagens.length > 0 && (
+      {/* Mensagens técnicas do SAP (ex.: motivo do bloqueio): só o Admin vê (decisão de 2026-12-29). */}
+      {mensagens.length > 0 && usuarioDaSessaoLocal()?.perfil === "ADMIN" && (
         <details className="text-xs">
           <summary className="cursor-pointer text-muted-foreground">Ver detalhes (mensagens do SAP)</summary>
           <ul className="mt-2 space-y-1">
