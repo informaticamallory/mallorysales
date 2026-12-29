@@ -10,7 +10,7 @@ const EVENTO_SAP: Record<string, { label: string; icone: string }> = {
   LIBERACAO: { label: "Liberado", icone: "ri-lock-unlock-line" },
   REMESSA: { label: "Remessa criada", icone: "ri-truck-line" },
   REMESSA_ELIMINADA: { label: "Remessa eliminada", icone: "ri-delete-back-2-line" },
-  SAIDA_MERCADORIA: { label: "Saída da mercadoria", icone: "ri-truck-line" },
+  SAIDA_MERCADORIA: { label: "SM - Em faturamento", icone: "ri-truck-line" },
   SAIDA_MERCADORIA_ESTORNO: { label: "Saída da mercadoria estornada", icone: "ri-arrow-go-back-line" },
   FATURAMENTO: { label: "Faturado", icone: "ri-receipt-line" },
   FATURAMENTO_ESTORNO: { label: "Faturamento estornado", icone: "ri-arrow-go-back-line" },
