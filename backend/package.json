@@ -14,7 +14,8 @@
     "db:seed-homolog": "node --env-file-if-exists=.env scripts/seed-homolog.js",
     "test": "node --env-file-if-exists=.env --test --test-concurrency=1 \"test/**/*.test.js\"",
     "sap:cadastros": "node --env-file-if-exists=.env scripts/importar-cadastros-sap.js",
-    "sap:retornos": "node --env-file-if-exists=.env scripts/processar-retornos-sap.js"
+    "sap:retornos": "node --env-file-if-exists=.env scripts/processar-retornos-sap.js",
+    "sap:recalcular": "node --env-file-if-exists=.env src/tarefas/recalcular-situacao-sap.js"
   },
   "dependencies": {
     "mysql2": "^3.14.1"

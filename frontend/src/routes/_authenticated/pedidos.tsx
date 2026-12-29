@@ -150,6 +150,7 @@ function ProgressoSap({ p }: { p: Pedido }) {
     const [icone, texto] = p.pedido_orcamento ? ["ri-draft-line", "Orçamento – não vai ao SAP"]
       : st === "ERRO_SAP" ? ["ri-error-warning-line", "Rejeitado pelo SAP"]
       : st === "CANCELADO" ? ["ri-close-circle-line", "Cancelado"]
+      : p.situacao_sap ? ["ri-refresh-line", "Progresso no próximo retorno do SAP"]
       : NO_SAP.includes(st) ? ["ri-time-line", "Aguardando retorno do SAP"]
       : ["ri-send-plane-line", "Não enviado ao SAP"];
     return <span className="inline-flex max-w-[190px] items-start gap-1.5 text-xs leading-snug text-slate-400"><i className={`${icone} mt-px`} aria-hidden />{texto}</span>;

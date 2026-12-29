@@ -204,16 +204,25 @@ export async function carregarAcompanhamento(conn, pedidoId) {
   return eventos.length ? calcularAcompanhamento(eventos) : null;
 }
 
+// O que vai gravado no pedido. Percentuais da carteira (barras de entrega / fatura) sobre a quantidade pedida
+// sem os itens recusados.
+export function valoresDoResumo(a) {
+  const r = a.resumo;
+  const pct = (q) => (r.base > 0 ? Math.min(100, Math.round((q / r.base) * 1000) / 10) : null);
+  return {
+    situacao_sap: a.situacao, valor_liquido_sap: a.valor_liquido, valor_faturado_sap: a.valor_faturado,
+    pct_separacao_sap: pct(r.em_separacao), pct_entregue_sap: pct(r.faturado + r.a_faturar), pct_faturado_sap: pct(r.faturado),
+  };
+}
+
 // Grava o resumo no pedido (lista, carteira e indicadores leem daqui sem recalcular).
 export async function atualizarResumo(conn, pedidoId) {
   const a = await carregarAcompanhamento(conn, pedidoId);
   if (!a) return null;
-  // Percentuais da carteira (barras de entrega / fatura), sobre a quantidade pedida sem os itens recusados.
-  const r = a.resumo;
-  const pct = (q) => (r.base > 0 ? Math.min(100, Math.round((q / r.base) * 1000) / 10) : null);
+  const v = valoresDoResumo(a);
   await conn.query(
     `UPDATE pedidos SET situacao_sap = ?, situacao_sap_em = NOW(), valor_liquido_sap = ?, valor_faturado_sap = ?,
        pct_separacao_sap = ?, pct_entregue_sap = ?, pct_faturado_sap = ? WHERE id = ?`,
-    [a.situacao, a.valor_liquido, a.valor_faturado, pct(r.em_separacao), pct(r.faturado + r.a_faturar), pct(r.faturado), pedidoId]);
+    [v.situacao_sap, v.valor_liquido_sap, v.valor_faturado_sap, v.pct_separacao_sap, v.pct_entregue_sap, v.pct_faturado_sap, pedidoId]);
   return a;
 }
