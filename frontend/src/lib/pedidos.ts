@@ -21,6 +21,7 @@ export type ItemPedido = {
   preco_unitario: number;
   desconto_pct?: number;
   valor_total: number;
+  data_entrega?: string | null;
 };
 
 export type Revalidacao = {

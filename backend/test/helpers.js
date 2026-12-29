@@ -143,6 +143,7 @@ export function pedidoValido(ids, extra = {}) {
     tipo_pedido: '1-Nac Normal',
     tipo_frete: 'CIF',
     data_faturamento: '2026-12-15',
+    data_entrega: '2026-12-20',
     itens: [
       { produto_id: ids.p1, quantidade: 2, preco_unitario: 95 },
       { produto_id: ids.p2, quantidade: 3 },

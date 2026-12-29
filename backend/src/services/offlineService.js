@@ -288,7 +288,7 @@ export async function sincronizarPedidoOffline(usuario, body = {}) {
     observacao_interna: body.observacao_interna,
     solicitar_aprovacao: Boolean(body.solicitar_aprovacao),
     justificativa: body.justificativa,
-    itens: (Array.isArray(body.itens) ? body.itens : []).map((i) => ({ produto_id: i?.produto_id, quantidade: i?.quantidade, preco_unitario: i?.preco_unitario })),
+    itens: (Array.isArray(body.itens) ? body.itens : []).map((i) => ({ produto_id: i?.produto_id, quantidade: i?.quantidade, preco_unitario: i?.preco_unitario, data_entrega: i?.data_entrega })),
   };
 
   // Validação de campos (datas, frete, quantidades...) e regras comerciais, sem gravar.

@@ -67,7 +67,7 @@ describe('Critério 5 — JSON com códigos SAP vinculados', () => {
     const json = JSON.parse(await readFile(join(api.sapDir, 'pendentes', `pedido_RA1_${idPortal}.json`), 'utf8'));
     assert.deepEqual([json.representante, json.cliente, json.tipo_ordem, json.cond_pagamento, json.num_pedido_cliente, json.obs_nf],
       ['RA1', 'CA1', 'ZBNA', 'AV', 'AÇ1', 'Atenção: doca 2']);
-    assert.equal(json.data_entrega_desejada, '2026-12-15'); // sem data de entrega: vai a de faturamento
+    assert.equal(json.data_entrega_desejada, '2026-12-20'); // data de entrega é obrigatória para confirmar
     assert.equal(json.itens.length, 3);
     assert.deepEqual(json.itens.map((i) => i.seq_item), ['001', '002', '003']);
     assert.equal(r.data.pedido.envios[0].status, 'ENVIADO');
@@ -293,6 +293,22 @@ describe('Critério 6 — status de retorno confirma, rejeita e acompanha', () =
     assert.equal(pd.acompanhamento_sap.itens['001'].qtd_faturada, 2);
     assert.equal(pd.situacao_sap, 'FATURADO');
     assert.deepEqual(pd.acompanhamento_sap.eventos.map((e) => e.evento), ['CRIACAO', 'LIBERACAO', 'SAIDA_MERCADORIA', 'SAIDA_MERCADORIA_ESTORNO', 'FATURAMENTO']);
+  });
+
+  test('ordem criada com bloqueio: a confirmação que vem na LIBERACAO substitui a da criação', async () => {
+    const p = await novoPedido();
+    const idPortal = await enviar(p);
+    await retorno('status_lib_1.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '778', bloqueio_credito: true,
+      itens: [{ seq_item: '001', qtd_pedida: 2, preco_aplicado: 95 }] }));
+    let it = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido.acompanhamento_sap.itens['001'];
+    assert.equal(it.qtd_confirmada, null);
+    await retorno('status_lib_2.json', ev(idPortal, 'LIBERACAO', 'OK', { ordem_sap: '778',
+      itens: [{ seq_item: '001', qtd_pedida: 2, qtd_confirmada: 1, data_confirmada: '2027-01-12' }] }));
+    it = (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido.acompanhamento_sap.itens['001'];
+    assert.equal(it.qtd_confirmada, 1);
+    assert.equal(it.data_confirmada, '2027-01-12');
+    assert.equal(it.preco_aplicado, 95);
+    assert.equal(it.qtd_pedida, 2);
   });
 
   test('evento posterior antes da criação fica em conflito para conferência', async () => {

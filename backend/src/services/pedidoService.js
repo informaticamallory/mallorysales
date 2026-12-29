@@ -143,9 +143,9 @@ export async function listarPedidos(usuario, sp = null) {
   }
   const busca = get('busca');
   if (busca) {
-    cond.push('(p.numero_interno LIKE ? OR p.numero_sap LIKE ? OR c.razao_social LIKE ? OR c.nome_fantasia LIKE ? OR c.cnpj LIKE ? OR c.codigo_sap LIKE ?)');
+    cond.push('(p.numero_interno LIKE ? OR p.numero_sap LIKE ? OR p.referencia_sap LIKE ? OR c.razao_social LIKE ? OR c.nome_fantasia LIKE ? OR c.cnpj LIKE ? OR c.codigo_sap LIKE ?)');
     const like = `%${busca.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
-    params.push(like, like, like, like, like, like);
+    params.push(like, like, like, like, like, like, like);
   }
   const [rows] = await getPool().query(
     `SELECT p.*, c.razao_social AS cliente_nome, c.nome_fantasia AS cliente_fantasia, c.codigo_sap AS cliente_codigo_sap,
@@ -269,7 +269,7 @@ function emailsSugeridos(cliente) {
 // Itens validados contra a tabela vigente do cliente. Preço abaixo do mínimo NÃO é erro aqui:
 // vira a regra DESCONTO_ACIMA_MAXIMO (aprovação do gerente), avaliada em regrasService.
 // tabelas: id ou lista em ordem de busca; dataPreco escolhe o preço com vigência (data de faturamento).
-async function montarItens(conn, tabelas, itensEntrada, dataPreco) {
+async function montarItens(conn, tabelas, itensEntrada, dataPreco, entregaPadrao = null) {
   if (!Array.isArray(itensEntrada)) throw badRequest('Informe os itens do pedido.');
   const catalogo = new Map((await produtosDaTabela(conn, tabelas, undefined, dataPreco)).map((p) => [Number(p.id), p]));
   const vistos = new Set();
@@ -314,6 +314,8 @@ async function montarItens(conn, tabelas, itensEntrada, dataPreco) {
       desconto_pct: precoTabela > 0 ? round2((descontoUnit / precoTabela) * 100) : 0,
       desconto_valor: round2(descontoUnit * quantidade),
       valor_total: round2(precoUnitario * quantidade),
+      // Data de entrega do item: sem data própria, vale a do cabeçalho.
+      data_entrega: dataOpcional(entrada?.data_entrega, `Data de entrega do item "${nome}"`) ?? entregaPadrao,
     });
   }
 
@@ -326,10 +328,10 @@ async function inserirItens(conn, pedidoId, itens) {
     await conn.query(
       `INSERT INTO pedido_itens
         (pedido_id, produto_id, descricao, grupo, codigo, quantidade, preco_tabela, preco_unitario,
-         desconto_pct, desconto_valor, valor_total)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         desconto_pct, desconto_valor, valor_total, data_entrega)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [pedidoId, item.produto_id, item.descricao, item.grupo, item.codigo, item.quantidade, item.preco_tabela,
-        item.preco_unitario, item.desconto_pct, item.desconto_valor, item.valor_total],
+        item.preco_unitario, item.desconto_pct, item.desconto_valor, item.valor_total, item.data_entrega ?? null],
     );
   }
 }
@@ -345,6 +347,7 @@ async function validarCabecalho(conn, usuario, body, cliente, { exigirNumero }) 
 
   const numeroInterno = texto(body.numero_interno);
   if (exigirNumero && !numeroInterno) throw badRequest('Informe o número do pedido.');
+  if (exigirNumero && !texto(body.data_entrega)) throw badRequest('Informe a data de entrega para confirmar o pedido.');
   // Vai ao SAP como número do pedido do cliente (VBKD-BSTKD, 35 caracteres).
   if (numeroInterno.length > 35) throw badRequest('Número do pedido aceita no máximo 35 caracteres (limite do SAP).');
 
@@ -391,7 +394,7 @@ async function validarCabecalho(conn, usuario, body, cliente, { exigirNumero }) 
 async function montarDocumento(conn, usuario, body, cliente, opcoes) {
   const { cabecalho, tabela } = await validarCabecalho(conn, usuario, body, cliente, opcoes);
   const busca = await tabelasDeBusca(conn, cliente);
-  const itens = await montarItens(conn, busca.length ? busca : cabecalho.tabela_preco_id, body.itens, dataDoPreco(cabecalho.data_faturamento));
+  const itens = await montarItens(conn, busca.length ? busca : cabecalho.tabela_preco_id, body.itens, dataDoPreco(cabecalho.data_faturamento), cabecalho.data_entrega);
   const total = round2(itens.reduce((s, i) => s + i.valor_total, 0));
   const avaliacao = await avaliarRegras(conn, { cliente, tabela, itens, total });
   return { cabecalho, itens, total, avaliacao, hash: hashComercial(cabecalho, itens) };

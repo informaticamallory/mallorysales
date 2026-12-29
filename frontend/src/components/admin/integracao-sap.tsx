@@ -83,7 +83,7 @@ export function AbaIntegracaoSap() {
         {p && (
           <p className="text-xs text-muted-foreground">
             Área de vendas fixa: organização <b>{p.area_vendas.org_vendas}</b> · canal <b>{p.area_vendas.canal}</b> · setor <b>{p.area_vendas.setor}</b>.
-            Observação interna não vai ao SAP; a observação para NF-e vai.
+            Observação interna vai como texto interno da ordem; a observação para NF-e vai para a nota.
           </p>
         )}
       </div>

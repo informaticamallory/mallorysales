@@ -21,6 +21,7 @@ export function calcularAcompanhamento(eventosEntrada) {
   const eventos = [...eventosEntrada].sort((a, b) => a.id - b.id);
   let criacao = null;
   let liberado = false;
+  let confirmacaoLiberacao = []; // itens da última LIBERACAO (pedido criado com bloqueio: a confirmação vem depois)
   let cancelado = false;
   const remessas = new Map();
   const faturas = new Map();
@@ -30,8 +31,11 @@ export function calcularAcompanhamento(eventosEntrada) {
       // DUPLICADO repete a ordem já criada: só substitui se trouxer os itens.
       if (!criacao || ev.status === 'CRIADO' || lista(ev.itens).length) criacao = ev;
       liberado = false;
-    } else if (ev.evento === 'LIBERACAO') liberado = true;
-    else if (ev.evento === 'REMESSA') remessas.set(doc, { documento: doc, data: ev.data_documento, itens: lista(ev.itens), eliminada: false, saida: null });
+      confirmacaoLiberacao = [];
+    } else if (ev.evento === 'LIBERACAO') {
+      liberado = true;
+      if (lista(ev.itens).length) confirmacaoLiberacao = lista(ev.itens);
+    } else if (ev.evento === 'REMESSA') remessas.set(doc, { documento: doc, data: ev.data_documento, itens: lista(ev.itens), eliminada: false, saida: null });
     else if (ev.evento === 'REMESSA_ELIMINADA') {
       const r = remessas.get(doc) ?? { documento: doc, data: null, itens: [], saida: null };
       remessas.set(doc, { ...r, eliminada: true });
@@ -80,6 +84,13 @@ export function calcularAcompanhamento(eventosEntrada) {
       item_sap: i.item_sap ?? null, qtd_pedida: num(i.qtd_pedida), qtd_confirmada: num(i.qtd_confirmada), preco_aplicado: num(i.preco_aplicado),
       data_confirmada: i.data_confirmada ?? null, motivo_recusa: i.motivo_recusa ?? null,
     };
+  }
+  // Ordem criada com bloqueio volta sem confirmação; se a LIBERACAO trouxer os itens, vale a confirmação dela.
+  for (const i of confirmacaoLiberacao) {
+    if (!i?.seq_item || i.qtd_confirmada == null) continue;
+    const dados = (itens[i.seq_item] ??= {});
+    dados.qtd_confirmada = num(i.qtd_confirmada);
+    if (i.data_confirmada) dados.data_confirmada = i.data_confirmada;
   }
   for (const seq of new Set([...entregue.keys(), ...faturada.keys()])) itens[seq] ??= {};
   for (const [seq, dados] of Object.entries(itens)) {

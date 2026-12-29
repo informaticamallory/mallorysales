@@ -52,7 +52,8 @@ type ClienteOption = {
 // o editor usa o mesmo formato online e offline (montado a partir do pacote do aparelho).
 
 // Linha editável: quantidade e preço como texto, para permitir digitação livre.
-type LinhaItem = { produto_id: number; quantidade: string; preco_unitario: string; descricao: string; grupo?: string | null; codigo?: string | null };
+// data_entrega vazia = segue a data de entrega do cabeçalho.
+type LinhaItem = { produto_id: number; quantidade: string; preco_unitario: string; descricao: string; grupo?: string | null; codigo?: string | null; data_entrega?: string };
 
 type Acao = "rascunho" | "confirmar" | "orcamento";
 
@@ -221,7 +222,7 @@ function PedidosPage() {
       tipo_frete: "CIF",
       data_faturamento: hojeLocal(),
       data_entrega: "",
-      data_pedido_cliente: "",
+      data_pedido_cliente: modo === "orcamento" ? "" : hojeLocal(),
       local_frete: "",
       validade_orcamento: "",
       etapa_orcamento: "",
@@ -253,6 +254,7 @@ function PedidosPage() {
       quantidade: parseNumero(i.quantidade),
       preco_unitario: round2(parseNumero(i.preco_unitario)),
       preco_tabela: catalogo.get(i.produto_id)?.preco_base ?? NaN,
+      ...(i.data_entrega ? { data_entrega: i.data_entrega } : {}),
     }));
     const exibicao: ExibicaoLocal = {
       ...nomes,
@@ -326,7 +328,7 @@ function PedidosPage() {
       },
       itens: Object.fromEntries(pl.itens.map((i) => {
         const ex = p.exibicao.itens.find((x) => x.produto_id === i.produto_id);
-        return [i.produto_id, { produto_id: i.produto_id, quantidade: String(i.quantidade), preco_unitario: String(i.preco_unitario), descricao: ex?.descricao ?? `Produto ${i.produto_id}`, codigo: ex?.codigo ?? null }];
+        return [i.produto_id, { produto_id: i.produto_id, quantidade: String(i.quantidade), preco_unitario: String(i.preco_unitario), descricao: ex?.descricao ?? `Produto ${i.produto_id}`, codigo: ex?.codigo ?? null, data_entrega: i.data_entrega ?? "" }];
       })),
     };
   }
@@ -402,7 +404,8 @@ function PedidosPage() {
         tipo_frete: p.tipo_frete ?? "CIF",
         data_faturamento: (p.data_faturamento ?? "").slice(0, 10),
         data_entrega: (p.data_entrega ?? "").slice(0, 10),
-        data_pedido_cliente: (p.data_pedido_cliente ?? "").slice(0, 10),
+        // pedido sem data do pedido do cliente (convertido, repetido) sugere a de hoje
+        data_pedido_cliente: (p.data_pedido_cliente ?? "").slice(0, 10) || (p.pedido_orcamento ? "" : hojeLocal()),
         local_frete: p.local_frete ?? "",
         validade_orcamento: (p.validade_orcamento ?? "").slice(0, 10),
         etapa_orcamento: p.etapa_orcamento ?? "",
@@ -417,6 +420,8 @@ function PedidosPage() {
         descricao: i.descricao,
         grupo: i.grupo,
         codigo: i.codigo,
+        // igual à do cabeçalho = segue o cabeçalho
+        data_entrega: i.data_entrega && i.data_entrega.slice(0, 10) !== (p.data_entrega ?? "").slice(0, 10) ? i.data_entrega.slice(0, 10) : "",
       }])),
     };
   }
@@ -447,7 +452,7 @@ function PedidosPage() {
     mutationFn: async ({ state, acao, solicitar }: { state: EditorState; acao: Acao; solicitar?: boolean }) => {
       const itens = Object.values(state.itens)
         .filter((i) => parseNumero(i.quantidade) > 0)
-        .map((i) => ({ produto_id: i.produto_id, quantidade: parseNumero(i.quantidade), preco_unitario: parseNumero(i.preco_unitario) }));
+        .map((i) => ({ produto_id: i.produto_id, quantidade: parseNumero(i.quantidade), preco_unitario: parseNumero(i.preco_unitario), ...(i.data_entrega ? { data_entrega: i.data_entrega } : {}) }));
       const body = JSON.stringify({
         ...state.pedido, acao, itens, chave_idempotencia: state.chave,
         solicitar_aprovacao: Boolean(solicitar), justificativa: state.justificativa,
@@ -566,7 +571,7 @@ function PedidosPage() {
             </label>
           ) : null}
           <label className={`text-xs font-medium text-muted-foreground ${opcoesFiltro?.pode_filtrar_representante ? "" : "col-span-2 xl:col-span-1"}`}>Busca
-            <input value={busca2.busca ?? ""} onChange={(e) => setFiltroServidor({ busca: e.target.value })} placeholder="Nº, SAP, cliente, código, CNPJ" className={filtroCls} />
+            <input value={busca2.busca ?? ""} onChange={(e) => setFiltroServidor({ busca: e.target.value })} placeholder="Nº, SAP, ID portal, cliente, CNPJ" className={filtroCls} />
           </label>
           {filtrosAtivos > 0 && (
             <button type="button" onClick={() => setBusca2({})} className="col-span-2 self-end rounded-md border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 md:col-span-1">
@@ -957,6 +962,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
     ["Cliente / Grupo", `${p.cliente?.nome_fantasia || p.cliente?.razao_social || "—"}${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).length ? ` (${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).join("/")})` : ""} · ${p.cliente?.grupo_nome ? `Grupo ${p.cliente.grupo_nome}` : "sem grupo"}`],
     ["Situação no CRM", status.label],
     ["Número SAP", p.numero_sap ?? "—"],
+    ...(p.referencia_sap ? [["ID portal", p.referencia_sap] as [string, React.ReactNode]] : []),
     ...(p.data_pedido_cliente ? [["Data do pedido do cliente", fmtDate(p.data_pedido_cliente)] as [string, React.ReactNode]] : []),
     ["Condição de pagamento", p.condicao_pagamento ?? "—"],
     ["Faturamento / Entrega", `${fmtDate(p.data_faturamento)} / ${fmtDate(p.data_entrega)}`],
@@ -1142,7 +1148,6 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
                 </li>
               ))}
             </ul>
-            {p.referencia_sap && <p className="mt-1 text-xs text-muted-foreground">Referência do CRM no SAP: {p.referencia_sap}</p>}
           </Secao>
         )}
 
@@ -1277,6 +1282,13 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
       || (grupoCliente === "sem" ? !c.grupo_id : String(c.grupo_id) === grupoCliente));
   }, [buscaNoServidor, clienteSelecionado, encontrados, todosClientes, grupoCliente, pedido.cliente_id]);
   const [grupo, setGrupo] = useState("");
+  // Visão do formulário (como no cadastro de cliente): "geral" = tudo numa rolagem; "abas" = Cabeçalho | Itens.
+  // A escolha fica guardada no aparelho.
+  const [visao, setVisaoState] = useState<"geral" | "abas">(() =>
+    (typeof window !== "undefined" && window.localStorage.getItem(VISAO_PEDIDO_KEY) === "abas") ? "abas" : "geral");
+  const [aba, setAba] = useState<"cabecalho" | "itens">("cabecalho");
+  const mudarVisao = (nova: "geral" | "abas") => { setVisaoState(nova); window.localStorage.setItem(VISAO_PEDIDO_KEY, nova); };
+  const escondido = (parte: "cabecalho" | "itens") => visao === "abas" && aba !== parte;
   const [codigoBusca, setCodigoBusca] = useState("");
   const colunasItens = useColunasItens();
   const grid = colunasDoGrid(colunasItens.visiveis); // ordem da planilha do pedido, com as faixas de grupo
@@ -1479,6 +1491,12 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
       onChange={(e) => atualizarItem(produto, { quantidade: e.target.value.replace(/\D/g, "") })}
       className={`${largura} px-3 py-2 rounded-md border border-slate-200 bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/60`} />
   );
+  // Data de entrega do item: sugere a do cabeçalho; igual à do cabeçalho = segue o cabeçalho se ele mudar.
+  const campoEntrega = (produto: ProdutoTabela, largura: string) => (
+    <input type="date" max="9999-12-31" aria-label={`Data de entrega de ${produto.descricao}`} value={itens[produto.id]?.data_entrega || pedido.data_entrega}
+      onChange={(e) => atualizarItem(produto, { data_entrega: e.target.value === pedido.data_entrega ? "" : e.target.value })}
+      className={`${largura} px-2 py-2 rounded-md border bg-white text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 ${itens[produto.id]?.data_entrega ? "border-sky-400" : "border-slate-200 focus:border-primary/60"}`} />
+  );
   // ao tocar, o preço inteiro fica selecionado: digitar substitui; sem mexer, fica o da tabela
   const campoPreco = (produto: ProdutoTabela, d: DadosItem, largura: string) => (
     <input type="text" inputMode="decimal" autoComplete="off" aria-label={`Preço unitário de ${produto.descricao}`} value={d.preco}
@@ -1561,6 +1579,10 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
       toast.error("Informe o número do pedido para confirmar.");
       return;
     }
+    if (acao === "confirmar" && !pedido.data_entrega) {
+      toast.error("Informe a data de entrega para confirmar.");
+      return;
+    }
     if ((offline || revisao) && acao === "rascunho") return; // rascunho não existe offline
     enviando.current = true;
     onSave(state, acao, solicitar, opcoes);
@@ -1603,10 +1625,34 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
               onSolicitarAprovacao={(v) => setRevisao({ solicitarAprovacao: v })}
             />
           )}
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            {visao === "abas" ? (
+              <div role="tablist" aria-label="Partes do pedido" className="flex gap-1 border-b border-slate-200">
+                {([["cabecalho", "Cabeçalho"], ["itens", `Itens (${itensValidos.length})`]] as const).map(([v, rotulo]) => (
+                  <button key={v} type="button" role="tab" aria-selected={aba === v} onClick={() => setAba(v)}
+                    className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${aba === v ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{rotulo}</button>
+                ))}
+              </div>
+            ) : <span />}
+            <div role="group" aria-label="Forma de visualização" className="inline-flex rounded-md border border-border p-0.5 text-xs">
+              {([["geral", "Geral", "ri-list-check-2"], ["abas", "Abas", "ri-layout-top-2-line"]] as const).map(([v, rotulo, icone]) => (
+                <button key={v} type="button" onClick={() => mudarVisao(v)} aria-pressed={visao === v}
+                  className={`inline-flex items-center gap-1 rounded px-3 py-1.5 font-medium ${visao === v ? "bg-primary text-white" : "text-muted-foreground hover:bg-muted"}`}>
+                  <i className={icone} /> {rotulo}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className={escondido("cabecalho") ? "hidden" : "space-y-6"}>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
-            <label><span className="text-sm font-medium text-muted-foreground">Representante</span>
-              <input value={opcoes?.vendedor?.rotulo ?? (eu?.perfil === "VENDEDOR" ? [eu.codigoRepresentanteSap, eu.nome].filter(Boolean).join(" - ") : pedido.cliente_id ? "—" : "Definido pelo cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
-            </label>
+            {!clienteFixo && grupos.length > 0 && (
+              <label><span className="text-sm font-medium text-muted-foreground">Grupo de clientes</span>
+                <select value={grupoCliente} onChange={(e) => { setGrupoCliente(e.target.value); setClienteOpen(true); }} className={inputCls}>
+                  <option value="">Todos os grupos</option><option value="sem">Sem grupo</option>
+                  {grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
+                </select>
+              </label>
+            )}
             <label className="relative xl:col-span-2"><span className="text-sm font-medium text-muted-foreground">Cliente</span>
               <input
                 value={clienteBusca}
@@ -1635,16 +1681,16 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                 </div>
               )}
             </label>
-            {!clienteFixo && grupos.length > 0 && (
-              <label><span className="text-sm font-medium text-muted-foreground">Grupo de clientes</span>
-                <select value={grupoCliente} onChange={(e) => { setGrupoCliente(e.target.value); setClienteOpen(true); }} className={inputCls}>
-                  <option value="">Todos os grupos</option><option value="sem">Sem grupo</option>
-                  {grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
-                </select>
-              </label>
-            )}
             <label><span className="text-sm font-medium text-muted-foreground">{orcamento ? "Nº do orçamento (opcional)" : "Nº do pedido do cliente"}</span>
               <input value={pedido.numero_interno} maxLength={35} onChange={(e) => setPedido({ numero_interno: e.target.value })} placeholder={orcamento ? "Opcional" : "Obrigatório para confirmar"} className={inputCls} />
+            </label>
+            {!orcamento && (
+              <label><span className="block truncate text-sm font-medium text-muted-foreground" title="Data do pedido do cliente (opcional)">Data do pedido do cliente</span>
+                <input type="date" max="9999-12-31" value={pedido.data_pedido_cliente} onChange={(e) => setPedido({ data_pedido_cliente: e.target.value })} className={inputCls} />
+              </label>
+            )}
+            <label><span className="text-sm font-medium text-muted-foreground">Representante</span>
+              <input value={opcoes?.vendedor?.rotulo ?? (eu?.perfil === "VENDEDOR" ? [eu.codigoRepresentanteSap, eu.nome].filter(Boolean).join(" - ") : pedido.cliente_id ? "—" : "Definido pelo cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
             </label>
             <label><span className="text-sm font-medium text-muted-foreground">Tabela de Preço</span>
               <input value={opcoes?.tabela?.nome ?? (pedido.cliente_id ? "—" : "Selecione o cliente")} readOnly tabIndex={-1} className={readOnlyCls} />
@@ -1682,14 +1728,9 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             <label><span className="text-sm font-medium text-muted-foreground">Data de Faturamento</span>
               <input type="date" max="9999-12-31" value={pedido.data_faturamento} onChange={(e) => setPedido({ data_faturamento: e.target.value })} className={inputCls} />
             </label>
-            <label><span className="text-sm font-medium text-muted-foreground">Data de Entrega</span>
+            <label><span className="text-sm font-medium text-muted-foreground">Data de Entrega{!orcamento && <b className="text-destructive"> *</b>}</span>
               <input type="date" max="9999-12-31" value={pedido.data_entrega} onChange={(e) => setPedido({ data_entrega: e.target.value })} className={inputCls} />
             </label>
-            {!orcamento && (
-              <label><span className="block truncate text-sm font-medium text-muted-foreground" title="Data do pedido do cliente (opcional)">Data do pedido do cliente</span>
-                <input type="date" max="9999-12-31" value={pedido.data_pedido_cliente} onChange={(e) => setPedido({ data_pedido_cliente: e.target.value })} className={inputCls} />
-              </label>
-            )}
             {orcamento && (
               <label><span className="text-sm font-medium text-muted-foreground">Situação (opcional)</span>
                 <select value={pedido.etapa_orcamento} onChange={(e) => setPedido({ etapa_orcamento: e.target.value })} className={inputCls}>
@@ -1719,7 +1760,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             <label className="block">
               <span className="text-sm font-medium text-muted-foreground"><i className="ri-lock-line mr-1" />Observação interna</span>
               <textarea rows={3} maxLength={2000} value={pedido.observacao_interna} onChange={(e) => setPedido({ observacao_interna: e.target.value })} placeholder="Ex.: cliente pediu para ligar antes da entrega..." className="w-full mt-1 px-4 py-3 rounded-md border border-slate-200 bg-white text-sm shadow-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/60" />
-              <span className="mt-1 block text-xs text-muted-foreground">Fica só no CRM. Não sai no PDF, no e-mail nem no SAP.</span>
+              <span className="mt-1 block text-xs text-muted-foreground">Vai para o SAP como texto interno da ordem. Não sai no PDF nem no e-mail.</span>
             </label>
             <label className="block">
               <span className="text-sm font-medium text-muted-foreground"><i className="ri-file-text-line mr-1" />Observações para NF-e</span>
@@ -1728,7 +1769,9 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
             </label>
           </div>
 
-          <section className="space-y-4">
+          </div>
+
+          <section className={escondido("itens") ? "hidden" : "space-y-4"}>
             <h4 className="text-lg font-semibold">Itens</h4>
             <div className="border border-slate-200/80 rounded-lg p-4 bg-slate-50/50">
               <div className="grid grid-cols-1 md:grid-cols-[minmax(220px,450px)_minmax(220px,380px)] gap-3 items-end">
@@ -1761,7 +1804,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                   </tr>
                   <tr>
                     {grid.colunas.map((c) => (
-                      <th key={c.chave} className={`whitespace-nowrap px-4 py-3 ${c.chave === "produto" ? "min-w-[220px] text-left" : "text-right"} ${c.chave === "qtd" ? "w-28" : c.chave === "preco_unit" || c.chave === "total" ? "w-36" : ""}`}>{c.rotulo}</th>
+                      <th key={c.chave} className={`whitespace-nowrap px-4 py-3 ${c.chave === "produto" ? "min-w-[220px] text-left" : "text-right"} ${c.chave === "qtd" ? "w-28" : c.chave === "entrega" ? "w-40" : c.chave === "preco_unit" || c.chave === "total" ? "w-36" : ""}`}>{c.rotulo}</th>
                     ))}
                   </tr>
                 </thead>
@@ -1781,6 +1824,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                         </td>
                       ),
                       qtd: <td key="qtd" className="px-4 py-3 text-right">{campoQuantidade(produto, d, "w-24")}</td>,
+                      entrega: <td key="entrega" className="px-4 py-3 text-right">{campoEntrega(produto, "w-36")}</td>,
                       preco_unit: <td key="preco_unit" className="px-4 py-3 text-right">{campoPreco(produto, d, "w-28")}</td>,
                       total: <td key="total" className="px-4 py-3 text-right font-semibold">{fmtMoney(d.subtotal)}</td>,
                     };
@@ -1822,6 +1866,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                         <div className={`flex min-h-[38px] items-center justify-end rounded-md border border-slate-200 bg-slate-50 px-1.5 py-1 text-right font-semibold leading-tight tabular-nums ${fmtMoney(d.subtotal).length > 11 ? "text-xs" : "text-sm"}`}>{fmtMoney(d.subtotal)}</div>
                       </div>
                     </div>
+                    <label className="mt-2 flex items-center justify-between gap-2"><span className="text-xs text-muted-foreground">Entrega</span>{campoEntrega(produto, "w-40")}</label>
                     {resumo && <div className="mt-2 text-xs text-muted-foreground">{resumo}</div>}
                     {impostos.length > 0 && (
                       <div className="mt-2 border-t border-slate-200/80 pt-2">
@@ -2014,3 +2059,5 @@ function RevisaoPainel({ revisao, itens, pedido, opcoes, onEscolherPreco, onRemo
     </div>
   );
 }
+
+const VISAO_PEDIDO_KEY = "crm.pedido.formulario.visao";

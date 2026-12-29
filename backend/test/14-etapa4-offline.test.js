@@ -30,6 +30,7 @@ function pedidoOffline(extra = {}) {
     tipo_pedido: '1-Nac Normal',
     tipo_frete: 'CIF',
     data_faturamento: '2026-12-20',
+    data_entrega: '2026-12-28',
     tabela_preco_id: ids.tabela,
     itens: [
       { produto_id: ids.p1, quantidade: 2, preco_unitario: 95, preco_tabela: 100 },

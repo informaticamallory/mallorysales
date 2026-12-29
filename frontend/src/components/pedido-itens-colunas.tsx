@@ -38,7 +38,7 @@ export const FAIXAS: Record<Faixa, { rotulo: string; cor: string }> = {
 const ORDEM_GRID: { chave: string; faixa: Faixa; fixa?: boolean }[] = [
   // Cód. SAP e unidade ficam embaixo do nome do produto (sem coluna própria, para o grid ficar mais limpo)
   { chave: "produto", faixa: "base", fixa: true }, { chave: "ncm", faixa: "base" },
-  { chave: "qtd", faixa: "base", fixa: true },
+  { chave: "qtd", faixa: "base", fixa: true }, { chave: "entrega", faixa: "base", fixa: true },
   { chave: "preco_tabela", faixa: "valor" }, { chave: "desc_max", faixa: "valor" },
   { chave: "preco_unit", faixa: "valor", fixa: true }, { chave: "total", faixa: "valor", fixa: true },
   { chave: "bc_cbs", faixa: "cbs" }, { chave: "aliq_cbs", faixa: "cbs" }, { chave: "valor_cbs", faixa: "cbs" },
@@ -46,7 +46,7 @@ const ORDEM_GRID: { chave: string; faixa: Faixa; fixa?: boolean }[] = [
   { chave: "bc_ipi", faixa: "ipi" }, { chave: "aliq_ipi", faixa: "ipi" }, { chave: "valor_ipi", faixa: "ipi" },
   { chave: "total_impostos", faixa: "total" },
 ];
-const ROTULOS_FIXOS: Record<string, string> = { produto: "Produto", qtd: "Qtd", preco_unit: "Preço unit.", total: "Total" };
+const ROTULOS_FIXOS: Record<string, string> = { produto: "Produto", qtd: "Qtd", entrega: "Entrega", preco_unit: "Preço unit.", total: "Total" };
 
 // Colunas do grid na ordem da planilha (fixas + escolhidas) e as faixas de grupo com quantas colunas cada uma cobre.
 export function colunasDoGrid(visiveis: string[]) {

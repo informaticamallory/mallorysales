@@ -99,8 +99,8 @@ export function montarJsonPedido({ pedido, cliente, representante, condicao, tip
     incoterms1: /^[A-Z]{3}$/.test(frete) ? frete : null,
     incoterms2: /^[A-Z]{3}$/.test(frete) ? String(pedido.local_frete ?? '').trim().slice(0, 28) || null : null,
     cond_pagamento: cond || null,
-    // Observação interna fica só no CRM (promessa da tela); vai para o SAP só a observação da NF-e.
-    obs_interna: null,
+    // Observação interna vai como texto interno da ordem (ID 9001); a da NF-e vai em obs_nf (ID 9008).
+    obs_interna: String(pedido.observacao_interna ?? '').trim().slice(0, 1000) || null,
     obs_nf: obsNf,
     obs_aprovacao: null,
     itens: itens.map((item, index) => {
@@ -121,7 +121,8 @@ export function montarJsonPedido({ pedido, cliente, representante, condicao, tip
         preco_unitario: preco,
         por: null,
         unidade_preco: null,
-        data_entrega: null,
+        // Só quando difere da data do cabeçalho (layout 1.0: "data do item, quando diferente da do pedido").
+        data_entrega: dataIso(item.data_entrega) && dataIso(item.data_entrega) !== entrega ? dataIso(item.data_entrega) : null,
         centro: null,
       };
     }),

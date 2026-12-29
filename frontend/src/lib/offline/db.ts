@@ -9,7 +9,7 @@ import type { PacoteOffline } from "./tipos";
 
 export type SituacaoLocal = "PENDENTE" | "SINCRONIZANDO" | "REVISAO" | "BLOQUEADO" | "SINCRONIZADO";
 
-export type ItemPayload = { produto_id: number; quantidade: number; preco_unitario: number; preco_tabela: number };
+export type ItemPayload = { produto_id: number; quantidade: number; preco_unitario: number; preco_tabela: number; data_entrega?: string };
 export type PayloadOffline = {
   chave_idempotencia: string;
   criado_por: number;
