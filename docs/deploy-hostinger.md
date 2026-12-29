@@ -44,6 +44,7 @@ Caminho: **Websites → Adicionar site → Node.js Web App**. Escolha **enviar a
 | `DB_HOST` | o host informado no hPanel (normalmente `localhost`) | |
 | `DB_PORT` | `3306` | |
 | `DB_NAME` / `DB_USER` / `DB_PASSWORD` | os dados do passo 2 | |
+| `DB_FUSO` | `-03:00` (padrão, não precisa informar) | Fuso das datas gravadas pelo banco. O padrão é o horário de Brasília, mesmo com o MySQL em UTC. |
 | `MIGRAR_AO_INICIAR` | `sim` | Cria e atualiza as tabelas ao subir. Pode ficar ligado. |
 | `ADMIN_INICIAL_LOGIN` | ex.: `admin.mallory` | **Temporária.** Só tem efeito se não existir nenhum Admin. |
 | `ADMIN_INICIAL_SENHA` | senha forte, com 10 ou mais caracteres | **Temporária.** Nunca aparece no log. |

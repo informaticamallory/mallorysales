@@ -9,7 +9,7 @@ import { DadosPrincipais, PanoramaPedido } from "@/components/panorama";
 import { AlertaAnaliseSap, PainelAcompanhamentoSap } from "@/components/acompanhamento-sap";
 import { ETAPAS_ORCAMENTO, fmtMoney, fmtDate, getPedidoStatus, hojeLocal, situacaoDoPedido } from "@/lib/format";
 import {
-  dataHoraBr, ENVIO_LABEL, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
+  dataHoraBr, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
   type Avaliacao, type EmailDocumento, type FiltrosCarteira, type Ocorrencia, type Pedido, type PedidoCompleto, type Revalidacao,
 } from "@/lib/pedidos";
 import { toast } from "sonner";
@@ -102,6 +102,13 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 // "#123" quando há número; sem número (rascunho/orçamento), o id interno entre parênteses.
 const pedidoNumero = (pedido: Partial<Pedido>) => (pedido.numero_interno ? `#${pedido.numero_interno}` : pedido.id ? `(sem nº, id ${pedido.id})` : "—");
 const parseNumero = (valor: string) => Number(String(valor ?? "").replace(",", "."));
+// Preço no campo sempre com vírgula decimal; a tecla ponto também vira vírgula e só uma vírgula é aceita.
+const precoComVirgula = (valor: string) => String(valor ?? "").replace(".", ",");
+const digitarPreco = (valor: string) => {
+  const limpo = valor.replace(/\./g, ",").replace(/[^\d,]/g, "");
+  const i = limpo.indexOf(",");
+  return i < 0 ? limpo : limpo.slice(0, i + 1) + limpo.slice(i + 1).replace(/,/g, "").slice(0, 2);
+};
 const EDITAVEIS = ["RASCUNHO", "AGUARDANDO_APROVACAO", "REPROVADO", "PENDENTE_TXT", "ERRO_SAP", "ORCAMENTO"];
 const ENVIAVEIS = ["PENDENTE_TXT", "ERRO_SAP"];
 // Exclusão: só o que ainda não saiu do CRM (mesma regra do servidor).
@@ -1113,7 +1120,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
           </table>
         </div>
 
-        <RegrasPainel ocorrencias={ocorrencias} titulo={`Regras comerciais (avaliadas na última gravação${orc ? ", apenas informativas no orçamento" : ""})`} />
+        <RegrasPainel recolhivel ocorrencias={ocorrencias} titulo={`Regras comerciais (avaliadas na última gravação${orc ? ", apenas informativas no orçamento" : ""})`} />
 
         {p.aprovacoes.length > 0 && (
           <Secao titulo="Aprovações">
@@ -1133,21 +1140,6 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
         {(p.emails ?? []).length > 0 && (
           <Secao titulo="Envios por e-mail">
             <EmailsLista emails={p.emails ?? []} />
-          </Secao>
-        )}
-
-        {p.envios.length > 0 && (
-          <Secao titulo="Envios ao SAP">
-            <ul className="space-y-1 text-sm">
-              {p.envios.map((e) => (
-                <li key={e.id} className="flex flex-wrap gap-x-2 border-b border-slate-100 py-1">
-                  <span className="font-medium">Tentativa {e.tentativa}</span>
-                  <span>{ENVIO_LABEL[e.status] ?? e.status}</span>
-                  <span className="text-muted-foreground">{dataHoraBr(e.criado_em)} · {e.arquivo}{e.usuario_nome ? ` · ${e.usuario_nome}` : ""}</span>
-                  {e.mensagem && <span className="w-full text-xs text-muted-foreground">{e.mensagem}</span>}
-                </li>
-              ))}
-            </ul>
           </Secao>
         )}
 
@@ -1499,10 +1491,13 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
   );
   // ao tocar, o preço inteiro fica selecionado: digitar substitui; sem mexer, fica o da tabela
   const campoPreco = (produto: ProdutoTabela, d: DadosItem, largura: string) => (
-    <input type="text" inputMode="decimal" autoComplete="off" aria-label={`Preço unitário de ${produto.descricao}`} value={d.preco}
+    <input type="text" inputMode="decimal" autoComplete="off" aria-label={`Preço unitário de ${produto.descricao}`} value={precoComVirgula(d.preco)}
       onFocus={(e) => { const el = e.currentTarget; setTimeout(() => el.select(), 0); }}
-      onBlur={(e) => { if (e.target.value.trim() === "") atualizarItem(produto, { preco_unitario: String(produto.preco_base) }); }}
-      onChange={(e) => atualizarItem(produto, { preco_unitario: e.target.value.replace(/[^\d.,]/g, "") })}
+      onBlur={(e) => {
+        const v = parseNumero(e.target.value);
+        atualizarItem(produto, { preco_unitario: e.target.value.trim() === "" ? String(produto.preco_base) : Number.isFinite(v) ? v.toFixed(2) : e.target.value });
+      }}
+      onChange={(e) => atualizarItem(produto, { preco_unitario: digitarPreco(e.target.value) })}
       className={`${largura} px-3 py-2 rounded-md border bg-white text-sm text-right shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 ${d.linha?.erro ? "border-rose-400" : d.linha?.alerta ? "border-amber-400" : "border-slate-200 focus:border-primary/60"}`} />
   );
 
@@ -1945,7 +1940,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
               <div>
                 {avaliando && !regrasAtuais && <p className="text-xs text-muted-foreground">Conferindo regras comerciais...</p>}
                 {regrasAtuais && (
-                  <RegrasPainel ocorrencias={regrasAtuais.ocorrencias}
+                  <RegrasPainel recolhivel ocorrencias={regrasAtuais.ocorrencias}
                     titulo={orcamento ? "Regras comerciais (informativo: serão conferidas ao converter em pedido)" : "Regras comerciais"}
                     vazio="Nenhum aviso: o pedido pode seguir direto para envio." />
                 )}

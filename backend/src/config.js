@@ -13,6 +13,10 @@ export const DB_CONFIG = Object.defineProperties({}, {
   database: { enumerable: true, get: () => env('DB_NAME', 'db_crm') },
 });
 
+// Fuso das datas gravadas pelo banco (NOW/CURRENT_TIMESTAMP). Padrão: Brasília, sem horário de verão.
+// Só aceita o formato ±HH:MM; outro valor cai no padrão.
+export const dbFuso = () => { const v = String(env('DB_FUSO', '-03:00')).trim(); return /^[+-]\d{2}:\d{2}$/.test(v) ? v : '-03:00'; };
+
 // Duração do token de acesso, em horas.
 export const sessaoTtlHoras = () => Number(env('SESSAO_TTL_HORAS', 12));
 

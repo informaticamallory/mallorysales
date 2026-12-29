@@ -1,6 +1,6 @@
 // Painéis reutilizados pela tela de pedidos, pela ficha do cliente e pela fila de aprovação (Fase 2).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   arquivoParaBase64, dataHoraBr, EFEITO_INFO, pedidosApi, TAMANHO_MAX_ANEXO, tamanhoArquivo,
@@ -8,7 +8,13 @@ import {
 } from "@/lib/pedidos";
 
 // Lista as regras comerciais acionadas, com o efeito e o que o representante pode fazer.
-export function RegrasPainel({ ocorrencias, titulo = "Regras comerciais", vazio }: { ocorrencias: Ocorrencia[]; titulo?: string; vazio?: string }) {
+const REGRAS_OCULTAS_KEY = "crm.pedido.regras.ocultas";
+const RESUMO_EFEITO = { BLOQUEIO: ["bloqueio", "bloqueios"], APROVACAO: ["pede aprovação", "pedem aprovação"], AVISO: ["aviso", "avisos"] } as const;
+
+// recolhivel: mostra o botão Ocultar/Mostrar; oculto, fica só o resumo por tipo (a escolha fica guardada no aparelho).
+export function RegrasPainel({ ocorrencias, titulo = "Regras comerciais", vazio, recolhivel = false }: { ocorrencias: Ocorrencia[]; titulo?: string; vazio?: string; recolhivel?: boolean }) {
+  const [ocultas, setOcultas] = useState(() => recolhivel && typeof window !== "undefined" && window.localStorage.getItem(REGRAS_OCULTAS_KEY) === "sim");
+  const alternar = () => { const v = !ocultas; setOcultas(v); window.localStorage.setItem(REGRAS_OCULTAS_KEY, v ? "sim" : "nao"); };
   if (!ocorrencias.length) {
     return vazio ? (
       <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
@@ -18,9 +24,29 @@ export function RegrasPainel({ ocorrencias, titulo = "Regras comerciais", vazio 
   }
   const ordem = { BLOQUEIO: 0, APROVACAO: 1, AVISO: 2 } as const;
   const lista = [...ocorrencias].sort((a, b) => ordem[a.efeito] - ordem[b.efeito]);
+  const botao = recolhivel && (
+    <button type="button" onClick={alternar} aria-expanded={!ocultas} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-slate-50">
+      <i className={ocultas ? "ri-eye-line" : "ri-eye-off-line"} />{ocultas ? "Mostrar" : "Ocultar"}
+    </button>
+  );
+  if (recolhivel && ocultas) {
+    const resumo = (Object.keys(ordem) as (keyof typeof ordem)[])
+      .map((ef) => ({ ef, n: lista.filter((o) => o.efeito === ef).length })).filter((x) => x.n > 0);
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 px-3 py-2" role="status">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold">Regras comerciais</span>
+          {resumo.map(({ ef, n }) => (
+            <span key={ef} className={`rounded-full border px-2 py-0.5 text-xs font-medium ${EFEITO_INFO[ef].cor}`}>{n} {RESUMO_EFEITO[ef][n === 1 ? 0 : 1]}</span>
+          ))}
+        </div>
+        {botao}
+      </div>
+    );
+  }
   return (
     <div className="space-y-2" role="status">
-      <p className="text-sm font-semibold">{titulo}</p>
+      <div className="flex items-center justify-between gap-2"><p className="text-sm font-semibold">{titulo}</p>{botao}</div>
       {lista.map((o) => {
         const info = EFEITO_INFO[o.efeito];
         return (

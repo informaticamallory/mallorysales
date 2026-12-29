@@ -1,5 +1,5 @@
 import mysql from 'mysql2/promise';
-import { DB_CONFIG } from '../config.js';
+import { DB_CONFIG, dbFuso } from '../config.js';
 
 let pool;
 
@@ -16,8 +16,9 @@ export function getPool() {
       dateStrings: true,
       timezone: 'local',
     });
+    // Cada conexão grava e lê as datas no horário de Brasília, mesmo com o MySQL do servidor em UTC.
     pool.on('connection', (conn) => {
-      conn.query(`SET SESSION sql_mode = '${SQL_MODE}'`);
+      conn.query('SET SESSION sql_mode = ?, time_zone = ?', [SQL_MODE, dbFuso()]);
     });
   }
   return pool;
