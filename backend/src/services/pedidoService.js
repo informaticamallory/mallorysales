@@ -19,6 +19,7 @@ import {
 import { avaliarRegras, hashComercial } from './regrasService.js';
 import { configRepetir } from './condicaoService.js';
 import { carregarAcompanhamento } from './sapAcompanhamento.js';
+import { totaisComImpostos } from './impostosEstimados.js';
 
 export const STATUS_EDITAVEIS = ['RASCUNHO', 'AGUARDANDO_APROVACAO', 'REPROVADO', 'PENDENTE_TXT', 'ERRO_SAP', 'ORCAMENTO'];
 // Mantido por compatibilidade (Fase 0): status em que o pedido já saiu para o SAP ou foi encerrado.
@@ -158,7 +159,10 @@ export async function listarPedidos(usuario, sp = null) {
       ORDER BY COALESCE(p.created_at, p.criado_em) DESC, p.id DESC LIMIT ?`,
     [...params, LIMITE_LISTA + 1],
   );
-  return { pedidos: rows.slice(0, LIMITE_LISTA).map(normalizarPedido), truncado: rows.length > LIMITE_LISTA };
+  const pedidos = rows.slice(0, LIMITE_LISTA);
+  // Valor com impostos estimado (mesma conta do painel do pedido), para a coluna da Carteira.
+  const comImpostos = await totaisComImpostos(getPool(), pedidos);
+  return { pedidos: pedidos.map((p) => ({ ...normalizarPedido(p), total_com_impostos: comImpostos.get(p.id) ?? null })), truncado: rows.length > LIMITE_LISTA };
 }
 
 // Opções dos filtros da Carteira de Pedidos, só com o que o usuário pode ver.

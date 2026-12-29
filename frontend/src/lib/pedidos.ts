@@ -76,11 +76,24 @@ export type Pedido = {
   local_frete?: string | null;
   situacao_sap?: SituacaoSap | null;
   valor_faturado_sap?: number | string | null;
+  pct_separacao_sap?: number | string | null;
+  pct_entregue_sap?: number | string | null;
+  pct_faturado_sap?: number | string | null;
+  total_com_impostos?: number | null;
+  cliente_codigo_sap?: string | null;
   created_at: string;
 };
 
 // Integração SAP em JSON (layout 1.0): situação resumida e acompanhamento a partir dos eventos do SAP.
-export type SituacaoSap = "RECEBIDO" | "CRIADO" | "EM_ANALISE" | "LIBERADO" | "EM_ENTREGA" | "EM_FATURAMENTO" | "FATURADO" | "CANCELADO";
+export type SituacaoSap = "RECEBIDO" | "CRIADO" | "EM_ANALISE" | "LIBERADO" | "EM_ENTREGA" | "EM_FATURAMENTO" | "FATURADO_PARCIAL" | "FATURADO" | "CANCELADO";
+// Parte de uma nota ligada a uma remessa (pelo campo "remessa" do SAP ou deduzida pela ordem da saída).
+export type NotaDaRemessa = { documento: string; nf_numero: string | null; nf_serie: string | null; nf_chave: string | null; data: string | null; em: string | null; seq_item: string; quantidade: number; valor: number | null; deduzido: boolean };
+export type RemessaSap = {
+  documento: string; data: string | null; criada_em: string | null; eliminada: boolean; saida: string | null; saida_em: string | null;
+  status: "EM_SEPARACAO" | "EXPEDIDA" | "FATURADA_PARCIAL" | "FATURADA" | "ELIMINADA";
+  itens: { seq_item: string; quantidade: number }[];
+  notas: NotaDaRemessa[];
+};
 export type MensagemSap = { seq_item: string | null; tipo: string | null; codigo: string | null; texto: string | null };
 export type AcompanhamentoSap = {
   situacao: SituacaoSap | null;
@@ -89,9 +102,11 @@ export type AcompanhamentoSap = {
   em_analise: boolean;
   valor_liquido: number | null;
   valor_faturado: number;
-  itens: Record<string, { item_sap?: string | null; qtd_pedida?: number | null; qtd_confirmada?: number | null; preco_aplicado?: number | null; data_confirmada?: string | null; motivo_recusa?: string | null; qtd_entregue: number; qtd_faturada: number }>;
-  remessas: { documento: string; data: string | null; eliminada: boolean; saida: string | null }[];
-  notas: { documento: string; data: string | null; nf_numero: string | null; nf_serie: string | null; nf_chave: string | null; valor_liquido: number | null; valor_nf: number | null; estornada: boolean }[];
+  itens: Record<string, { item_sap?: string | null; qtd_pedida?: number | null; qtd_confirmada?: number | null; preco_aplicado?: number | null; data_confirmada?: string | null; motivo_recusa?: string | null; qtd_entregue: number; qtd_faturada: number; qtd_a_faturar?: number; qtd_em_separacao?: number; qtd_sem_remessa?: number }>;
+  resumo?: { base: number; faturado: number; a_faturar: number; em_separacao: number; sem_remessa: number; itens_com_saldo: number; notas: number; remessas_a_faturar: number; remessas_em_separacao: number };
+  remessas: RemessaSap[];
+  notas_sem_remessa?: NotaDaRemessa[];
+  notas: { documento: string; data: string | null; em?: string | null; nf_numero: string | null; nf_serie: string | null; nf_chave: string | null; valor_liquido: number | null; valor_nf: number | null; estornada: boolean }[];
   eventos: { id: number; evento: string; status: string; data_hora_evento: string | null; documento: string | null; ordem_sap: string | null; valor_liquido: number | null; nf_numero: string | null; nf_serie: string | null; bloqueio_credito: boolean; bloqueio_remessa: string | null; bloqueio_faturamento: string | null; incompleto: boolean; mensagens: MensagemSap[] }[];
 };
 

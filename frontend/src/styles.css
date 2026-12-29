@@ -179,7 +179,7 @@
 .dark .text-emerald-600, .dark .text-emerald-900 { color: rgb(110 231 183); }
 .dark .text-orange-600, .dark .text-orange-700, .dark .text-orange-800 { color: rgb(253 186 116); }
 .dark .text-blue-900 { color: rgb(147 197 253); }
-.dark .text-sky-600 { color: rgb(125 211 252); }
+.dark .text-sky-600, .dark .text-sky-700 { color: rgb(125 211 252); }
 .dark .bg-amber-50\/40, .dark .bg-amber-50\/60, .dark .bg-amber-50\/70, .dark .bg-orange-50\/50, .dark .bg-orange-100,
 .dark .hover\:bg-amber-50:hover { background-color: rgb(245 158 11 / 0.12); }
 .dark .bg-rose-50\/70, .dark .hover\:bg-rose-50:hover, .dark .hover\:bg-rose-100:hover { background-color: rgb(244 63 94 / 0.16); }
@@ -206,3 +206,12 @@
 .recharts-default-tooltip { border-radius: 10px; }
 /* Faixa que destaca a barra sob o mouse: suave nos dois temas (o padrão #ccc fica estourado no escuro). */
 .recharts-rectangle.recharts-tooltip-cursor { fill: hsl(var(--muted-foreground)); fill-opacity: 0.12; }
+
+/* Árvore do fluxo de documentos SAP (visualizador do pedido): linhas que ligam item → remessa → NF-e. */
+.arvore-galho { position: relative; padding-left: 1.5rem; }
+.arvore-galho::before { content: ""; position: absolute; left: 0.5rem; top: 0; bottom: 0; width: 1.5px; background-color: #e2e8f0; }
+.arvore-no { position: relative; }
+.arvore-no::before { content: ""; position: absolute; left: -1rem; top: 1.25rem; width: 1rem; height: 1.5px; background-color: #e2e8f0; }
+.arvore-no:last-child::after { content: ""; position: absolute; left: -1.0625rem; top: 1.3125rem; bottom: 0; width: 4px; background-color: #ffffff; }
+.dark .arvore-galho::before, .dark .arvore-no::before { background-color: hsl(var(--border)); }
+.dark .arvore-no:last-child::after { background-color: hsl(var(--card)); }

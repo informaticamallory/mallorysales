@@ -230,8 +230,9 @@ describe('Critério 6 — status de retorno confirma, rejeita e acompanha', () =
         nf_chave: '35261212345678000190550010000456781123456780', valor_liquido: 190, valor_nf: 228, itens: [{ seq_item: '001', quantidade: 2, valor_liquido: 190 }] }),
     ]);
     pd = await sit();
-    assert.equal(pd.situacao_sap, 'FATURADO');
+    assert.equal(pd.situacao_sap, 'FATURADO_PARCIAL'); // item 002 (3 un.) ainda sem nota
     assert.equal(Number(pd.valor_faturado_sap), 190);
+    assert.deepEqual(pd.acompanhamento_sap.remessas.map((r) => [r.documento, r.status, r.notas.map((n) => n.nf_numero)]), [['80000001', 'FATURADA', ['45678']]]);
     assert.deepEqual(pd.acompanhamento_sap.notas.map((n) => [n.nf_numero, n.estornada]), [['45678', false]]);
     // refaturamento: estorno da fatura + nova fatura com outro documento
     await retorno('status_a6.json', [
@@ -308,6 +309,38 @@ describe('Critério 6 — status de retorno confirma, rejeita e acompanha', () =
       itens: [{ seq_item: '001', qtd_remessa: 4.0 }, { seq_item: '002', qtd_remessa: 8.0 }] }));
     const it = await conf();
     assert.deepEqual([it['001'].qtd_confirmada, it['002'].qtd_confirmada], [0, null]);
+  });
+
+  test('entregas parciais: nota ligada à remessa pelo campo do SAP ou pela ordem da saída; status geral', async () => {
+    const p = await novoPedido();
+    const idPortal = await enviar(p);
+    const o = { ordem_sap: '780' };
+    const conf = async () => (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido;
+    await retorno('status_par_1.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ...o, itens: [{ seq_item: '001', qtd_pedida: 100 }, { seq_item: '002', qtd_pedida: 100 }] }));
+    const rem = (doc, a, b) => ev(idPortal, 'REMESSA', 'OK', { ...o, documento: doc, itens: [{ seq_item: '001', qtd_remessa: a }, { seq_item: '002', qtd_remessa: b }] });
+    const sai = (doc, a, b) => ev(idPortal, 'SAIDA_MERCADORIA', 'OK', { ...o, documento: doc, itens: [{ seq_item: '001', qtd_remessa: a }, { seq_item: '002', qtd_remessa: b }] });
+    await retorno('status_par_2.json', [rem('R1', 6, 12), sai('R1', 6, 12), rem('R2', 14, 8), sai('R2', 14, 8), rem('R3', 30, 30), sai('R3', 30, 30), rem('R4', 10, 10)]);
+    // uma nota para R1 + R2 sem o campo remessa: deduzida pela ordem da saída
+    await retorno('status_par_3.json', ev(idPortal, 'FATURAMENTO', 'OK', { ...o, documento: 'F1', nf_numero: '45678',
+      itens: [{ seq_item: '001', qtd_faturada: 20, valor_liquido: 2000 }, { seq_item: '002', qtd_faturada: 20, valor_liquido: 1000 }] }));
+    let pd = await conf();
+    let a = pd.acompanhamento_sap;
+    assert.equal(pd.situacao_sap, 'FATURADO_PARCIAL');
+    assert.deepEqual(a.remessas.map((r) => [r.documento, r.status]), [['R1', 'FATURADA'], ['R2', 'FATURADA'], ['R3', 'EXPEDIDA'], ['R4', 'EM_SEPARACAO']]);
+    assert.deepEqual(a.remessas[0].notas.map((n) => [n.seq_item, n.quantidade, n.valor, n.deduzido]), [['001', 6, 600, true], ['002', 12, 600, true]]);
+    assert.deepEqual([a.resumo.faturado, a.resumo.a_faturar, a.resumo.em_separacao, a.resumo.sem_remessa, a.resumo.itens_com_saldo], [40, 60, 20, 80, 2]);
+    // nota com o campo remessa do SAP: vale o informado, mesmo fora da ordem
+    await retorno('status_par_4.json', [sai('R4', 10, 10), ev(idPortal, 'FATURAMENTO', 'OK', { ...o, documento: 'F2', nf_numero: '45690',
+      itens: [{ seq_item: '001', remessa: 'R4', qtd_faturada: 10 }, { seq_item: '002', remessa: 'R4', qtd_faturada: 10 }] })]);
+    a = (await conf()).acompanhamento_sap;
+    assert.deepEqual(a.remessas.map((r) => r.status), ['FATURADA', 'FATURADA', 'EXPEDIDA', 'FATURADA']);
+    assert.equal(a.remessas[3].notas[0].deduzido, false);
+    // restante faturado: pedido completo
+    await retorno('status_par_5.json', [rem('R5', 40, 40), sai('R5', 40, 40), ev(idPortal, 'FATURAMENTO', 'OK', { ...o, documento: 'F3', nf_numero: '45700',
+      itens: [{ seq_item: '001', qtd_faturada: 70 }, { seq_item: '002', qtd_faturada: 70 }] })]);
+    pd = await conf();
+    assert.equal(pd.situacao_sap, 'FATURADO');
+    assert.deepEqual(pd.acompanhamento_sap.remessas.map((r) => r.status), ['FATURADA', 'FATURADA', 'FATURADA', 'FATURADA', 'FATURADA']);
   });
 
   test('ordem criada com bloqueio: a confirmação que vem na LIBERACAO substitui a da criação', async () => {

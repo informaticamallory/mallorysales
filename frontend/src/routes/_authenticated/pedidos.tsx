@@ -6,7 +6,7 @@ import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
 import { aliquotaCbsIbs, aliquotaIpi, calcularImpostos, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
 import { DadosPrincipais, PanoramaPedido } from "@/components/panorama";
-import { AlertaAnaliseSap, PainelAcompanhamentoSap } from "@/components/acompanhamento-sap";
+import { AlertaAnaliseSap, FluxoDocumentosSap, itemSap, ResumoSap, TimelineSap } from "@/components/acompanhamento-sap";
 import { ETAPAS_ORCAMENTO, fmtMoney, fmtDate, getPedidoStatus, hojeLocal, situacaoDoPedido } from "@/lib/format";
 import {
   dataHoraBr, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
@@ -114,7 +114,8 @@ const ENVIAVEIS = ["PENDENTE_TXT", "ERRO_SAP"];
 // Exclusão: só o que ainda não saiu do CRM (mesma regra do servidor).
 const EXCLUIVEIS = ["RASCUNHO", "REPROVADO", "ORCAMENTO", "AGUARDANDO_APROVACAO", "PENDENTE_TXT"];
 
-const filtroCls = "mt-1 block w-full rounded-md border border-slate-200 bg-white px-2 py-2 text-sm text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20";
+const filtroCls = "mt-1 block h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20";
+const rotuloCls = "block text-[11px] font-semibold text-slate-500";
 
 // Etapa 5: filtros da Carteira recebidos pela URL (links do Dashboard). Devolve null quando não há nenhum.
 const CHAVES_URL = ["status", "de", "ate", "grupo_id", "cliente_id", "vendedor_id", "tipo"] as const;
@@ -129,22 +130,52 @@ function filtrosDaUrl(busca: Record<string, unknown> | undefined): FiltrosCartei
   return Object.keys(f).length ? (f as FiltrosCarteira) : null;
 }
 
-// etapa: só para orçamento em aberto ("" = sem etapa, ainda em aberto).
-const FILTROS: { chave: string; label: string; status: string[]; etapa?: string }[] = [
-  { chave: "todos", label: "Todos", status: [] },
-  { chave: "rascunhos", label: "Rascunhos", status: ["RASCUNHO", "REPROVADO"] },
-  ...ETAPAS_ORCAMENTO.map((e) => ({ chave: `orc-${e.key || "aberto"}`, label: e.key ? e.label : "Orçamentos em aberto", status: ["ORCAMENTO"], etapa: e.key as string })),
-  { chave: "aprovacao", label: "Aguardando aprovação", status: ["AGUARDANDO_APROVACAO"] },
-  { chave: "envio", label: "Aguardando envio", status: ["PENDENTE_TXT"] },
-  { chave: "enviados", label: "Enviados ao SAP", status: ["TXT_GERADO", "ENVIADO_SAP"] },
-  { chave: "rejeitados", label: "Rejeitados", status: ["ERRO_SAP"] },
-  { chave: "confirmados", label: "Confirmados", status: ["IMPORTADO"] },
+// Abas da carteira (modelo aprovado): pelo andamento no SAP. "Em Processamento" = já está no SAP e ainda sem nota.
+type LinhaCarteira = { status: unknown; situacao_sap?: string | null };
+const NO_SAP = ["TXT_GERADO", "ENVIADO_SAP", "IMPORTADO"];
+const FILTROS: { chave: string; label: string; teste: (p: LinhaCarteira) => boolean }[] = [
+  { chave: "todos", label: "Todos", teste: () => true },
+  { chave: "parciais", label: "Parciais", teste: (p) => p.situacao_sap === "FATURADO_PARCIAL" && String(p.status).toUpperCase() !== "CANCELADO" },
+  { chave: "faturados", label: "Faturados", teste: (p) => p.situacao_sap === "FATURADO" && String(p.status).toUpperCase() !== "CANCELADO" },
+  { chave: "processamento", label: "Em Processamento", teste: (p) => NO_SAP.includes(String(p.status).toUpperCase()) && !["FATURADO", "FATURADO_PARCIAL", "CANCELADO"].includes(String(p.situacao_sap ?? "")) },
 ];
+
+// Progresso do pedido no SAP (entrega / fatura), gravado no pedido a cada retorno do SAP (migração 026).
+function ProgressoSap({ p }: { p: Pedido }) {
+  const n = (v: unknown) => (v == null || v === "" ? null : Number(v));
+  const e = n(p.pct_entregue_sap), f = n(p.pct_faturado_sap), sep = n(p.pct_separacao_sap);
+  if (!p.situacao_sap || e == null || f == null) {
+    // Sem retorno do SAP ainda: diz o motivo no lugar das barras.
+    const st = String(p.status).toUpperCase();
+    const [icone, texto] = p.pedido_orcamento ? ["ri-draft-line", "Orçamento – não vai ao SAP"]
+      : st === "ERRO_SAP" ? ["ri-error-warning-line", "Rejeitado pelo SAP"]
+      : st === "CANCELADO" ? ["ri-close-circle-line", "Cancelado"]
+      : NO_SAP.includes(st) ? ["ri-time-line", "Aguardando retorno do SAP"]
+      : ["ri-send-plane-line", "Não enviado ao SAP"];
+    return <span className="inline-flex max-w-[190px] items-start gap-1.5 text-xs leading-snug text-slate-400"><i className={`${icone} mt-px`} aria-hidden />{texto}</span>;
+  }
+  const pc = (v: number) => `${Math.round(v)}%`;
+  const separando = e === 0 && (sep ?? 0) > 0;
+  const barra = (rotulo: string, valor: string, largura: number, cor: string) => (
+    <div>
+      <div className="flex justify-between text-[11px] font-medium text-slate-500"><span>{rotulo}</span><span>{valor}</span></div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${cor}`} style={{ width: `${Math.min(100, largura)}%` }} /></div>
+    </div>
+  );
+  return (
+    <div className="min-w-[170px] space-y-2">
+      {separando
+        ? barra(`${pc(sep ?? 0)} em separação`, "Sep.", sep ?? 0, "bg-slate-300")
+        : barra(`${pc(e)} Entregue`, pc(e), e, e >= 100 ? "bg-emerald-500" : "bg-sky-500")}
+      {barra("Faturado", pc(f), f, f >= 100 ? "bg-emerald-500" : "bg-primary")}
+    </div>
+  );
+}
 
 // Situação na lista: só a etiqueta (a etapa do orçamento é escolhida dentro do orçamento). A situação do SAP leva ícone.
 function situacaoNaLista(p: Pedido) {
   const st = situacaoDoPedido(p);
-  return <span className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-full font-medium ${st.color}`}>{"icone" in st && st.icone ? <i className={st.icone} aria-hidden /> : null}{st.label}</span>;
+  return <span className={`inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1 text-xs rounded-full font-medium ${st.color}`}>{"icone" in st && st.icone ? <i className={st.icone} aria-hidden /> : null}{st.label}</span>;
 }
 
 function PedidosPage() {
@@ -154,6 +185,8 @@ function PedidosPage() {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [viewId, setViewId] = useState<number | null>(null);
   const [linhaAberta, setLinhaAberta] = useState<number | null>(null);
+  // Menu ⋮ da linha (posição fixa na tela, para não ser cortado pela rolagem da tabela).
+  const [menu, setMenu] = useState<{ p: Pedido; x: number; y: number } | null>(null);
   // Botões de ação de um pedido: só ícones na coluna Ações (telas largas); com texto ao abrir pelo toque.
   function acoesDoPedido(p: Pedido, rotulo: boolean) {
     const status = String(p.status).toUpperCase();
@@ -212,8 +245,7 @@ function PedidosPage() {
   const clientesDoGrupo = data.clientes.filter((c) => !busca2.grupo_id || (busca2.grupo_id === "sem" ? !c.grupo_id : String(c.grupo_id) === busca2.grupo_id));
   const pendentes = data.pedidos.filter((p) => String(p.status).toUpperCase() === "PENDENTE_TXT");
   const filtroAtual = FILTROS.find((f) => f.chave === filtro) ?? FILTROS[0];
-  const noFiltro = (f: (typeof FILTROS)[number], p: { status: unknown; etapa_orcamento?: string | null }) =>
-    !f.status.length || (f.status.includes(String(p.status).toUpperCase()) && (f.etapa === undefined || (p.etapa_orcamento ?? "") === f.etapa));
+  const noFiltro = (f: (typeof FILTROS)[number], p: LinhaCarteira) => f.teste(p);
   const lista = data.pedidos.filter((p) => noFiltro(filtroAtual, p));
   const contagem = (f: (typeof FILTROS)[number]) => data.pedidos.filter((p) => noFiltro(f, p)).length;
 
@@ -545,172 +577,213 @@ function PedidosPage() {
 
         <PedidosNoAparelho onRevisar={(p) => setEditor(editorDeRevisao(p))} onAbrir={(id) => setViewId(id)} />
 
-        <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200/80 bg-white/80 p-3 shadow-sm md:grid-cols-4 xl:grid-cols-8">
-          <label className="text-xs font-medium text-muted-foreground">De
-            <input type="date" max="9999-12-31" value={busca2.de ?? ""} onChange={(e) => setFiltroServidor({ de: e.target.value })} className={filtroCls} />
-          </label>
-          <label className="text-xs font-medium text-muted-foreground">Até
-            <input type="date" max="9999-12-31" value={busca2.ate ?? ""} onChange={(e) => setFiltroServidor({ ate: e.target.value })} className={filtroCls} />
-          </label>
-          <label className="text-xs font-medium text-muted-foreground">Tipo
-            <select value={busca2.tipo ?? ""} onChange={(e) => setFiltroServidor({ tipo: e.target.value as FiltrosCarteira["tipo"] })} className={filtroCls}>
-              <option value="">Pedidos e orçamentos</option><option value="pedido">Só pedidos</option><option value="orcamento">Só orçamentos</option>
-            </select>
-          </label>
-          <label className="text-xs font-medium text-muted-foreground">Grupo
-            <select value={busca2.grupo_id ?? ""} onChange={(e) => setFiltroServidor({ grupo_id: e.target.value, cliente_id: "" })} className={filtroCls}>
-              <option value="">Todos</option><option value="sem">Sem grupo</option>
-              {opcoesFiltro?.grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
-            </select>
-          </label>
-          <label className="col-span-2 text-xs font-medium text-muted-foreground">Cliente
-            <select value={busca2.cliente_id ?? ""} onChange={(e) => setFiltroServidor({ cliente_id: e.target.value })} className={filtroCls}>
-              <option value="">Todos</option>
-              {clientesDoGrupo.map((c) => <option key={c.id} value={String(c.id)}>{c.razao_social ?? c.nome}{c.nome_fantasia && c.nome_fantasia !== c.razao_social ? ` — ${c.nome_fantasia}` : ""}</option>)}
-            </select>
-          </label>
-          {opcoesFiltro?.pode_filtrar_representante ? (
-            <label className="text-xs font-medium text-muted-foreground">Representante
-              <select value={busca2.vendedor_id ?? ""} onChange={(e) => setFiltroServidor({ vendedor_id: e.target.value })} className={filtroCls}>
-                <option value="">Todos</option>
-                {opcoesFiltro.representantes.map((r) => <option key={r.id} value={String(r.id)}>{r.nome}</option>)}
-              </select>
-            </label>
-          ) : null}
-          <label className={`text-xs font-medium text-muted-foreground ${opcoesFiltro?.pode_filtrar_representante ? "" : "col-span-2 xl:col-span-1"}`}>Busca
-            <input value={busca2.busca ?? ""} onChange={(e) => setFiltroServidor({ busca: e.target.value })} placeholder="Nº, SAP, ID portal, cliente, CNPJ" className={filtroCls} />
-          </label>
-          {filtrosAtivos > 0 && (
-            <button type="button" onClick={() => setBusca2({})} className="col-span-2 self-end rounded-md border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 md:col-span-1">
-              <i className="ri-filter-off-line mr-1" />Limpar filtros
-            </button>
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-card shadow-sm">
+          <div className="space-y-4 border-b border-slate-200 p-4">
+            <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${opcoesFiltro?.pode_filtrar_representante ? "lg:grid-cols-7" : "lg:grid-cols-6"}`}>
+              <label className={rotuloCls}>De
+                <input type="date" max="9999-12-31" value={busca2.de ?? ""} onChange={(e) => setFiltroServidor({ de: e.target.value })} className={filtroCls} />
+              </label>
+              <label className={rotuloCls}>Até
+                <input type="date" max="9999-12-31" value={busca2.ate ?? ""} onChange={(e) => setFiltroServidor({ ate: e.target.value })} className={filtroCls} />
+              </label>
+              <label className={rotuloCls}>Tipo
+                <select value={busca2.tipo ?? ""} onChange={(e) => setFiltroServidor({ tipo: e.target.value as FiltrosCarteira["tipo"] })} className={filtroCls}>
+                  <option value="">Pedidos e orçamentos</option><option value="pedido">Só pedidos</option><option value="orcamento">Só orçamentos</option>
+                </select>
+              </label>
+              <label className={rotuloCls}>Grupo
+                <select value={busca2.grupo_id ?? ""} onChange={(e) => setFiltroServidor({ grupo_id: e.target.value, cliente_id: "" })} className={filtroCls}>
+                  <option value="">Todos os grupos</option><option value="sem">Sem grupo</option>
+                  {opcoesFiltro?.grupos.map((g) => <option key={g.id} value={String(g.id)}>{g.nome}</option>)}
+                </select>
+              </label>
+              <label className={rotuloCls}>Cliente
+                <select value={busca2.cliente_id ?? ""} onChange={(e) => setFiltroServidor({ cliente_id: e.target.value })} className={filtroCls}>
+                  <option value="">Todos os clientes</option>
+                  {clientesDoGrupo.map((c) => <option key={c.id} value={String(c.id)}>{c.razao_social ?? c.nome}{c.nome_fantasia && c.nome_fantasia !== c.razao_social ? ` — ${c.nome_fantasia}` : ""}</option>)}
+                </select>
+              </label>
+              {opcoesFiltro?.pode_filtrar_representante ? (
+                <label className={rotuloCls}>Representante
+                  <select value={busca2.vendedor_id ?? ""} onChange={(e) => setFiltroServidor({ vendedor_id: e.target.value })} className={filtroCls}>
+                    <option value="">Todos</option>
+                    {opcoesFiltro.representantes.map((r) => <option key={r.id} value={String(r.id)}>{r.nome}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              <label className={rotuloCls}>Busca rápida
+                <span className="relative mt-1 block">
+                  <i className="ri-search-line pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-slate-400" aria-hidden />
+                  <input value={busca2.busca ?? ""} onChange={(e) => setFiltroServidor({ busca: e.target.value })} placeholder="Nº, SAP, cliente, CNPJ..." className={`${filtroCls} !mt-0 pl-8`} />
+                </span>
+              </label>
+            </div>
+
+          {busca2.status && (
+            <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+              <i className="ri-filter-3-line" />
+              Filtro do Dashboard — situação: <strong>{[...new Set(busca2.status.split(",").map((s) => getPedidoStatus(s).label))].join(", ")}</strong>
+              <button type="button" onClick={() => setFiltroServidor({ status: undefined })} className="ml-auto rounded px-2 py-0.5 font-medium underline hover:bg-sky-100">
+                Remover este filtro
+              </button>
+            </div>
           )}
-        </div>
 
-        {busca2.status && (
-          <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
-            <i className="ri-filter-3-line" />
-            Filtro do Dashboard — situação: <strong>{[...new Set(busca2.status.split(",").map((s) => getPedidoStatus(s).label))].join(", ")}</strong>
-            <button type="button" onClick={() => setFiltroServidor({ status: undefined })} className="ml-auto rounded px-2 py-0.5 font-medium underline hover:bg-sky-100">
-              Remover este filtro
-            </button>
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-1.5">
-          {FILTROS.map((f) => (
-            <button key={f.chave} type="button" onClick={() => setFiltro(f.chave)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium ${filtro === f.chave ? "border-primary bg-primary text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
-              {f.label} ({contagem(f)})
-            </button>
-          ))}
-        </div>
-
-        {/* Celular (abaixo de 768 px): um cartão por pedido; tocar abre as ações, que quebram linha (sem rolar para o lado). */}
-        <div className="space-y-2 md:hidden">
-          {semConexaoLista && !lista0 && <p className="rounded-lg border border-slate-200/80 bg-card/95 py-10 text-center text-sm text-muted-foreground"><i className="ri-wifi-off-line mr-1" />Sem conexão — exibindo só os pedidos do aparelho.</p>}
-          {!semConexaoLista && isLoading && <p className="py-10 text-center text-sm text-muted-foreground">Carregando...</p>}
-          {!semConexaoLista && erroLista && <p className="py-10 text-center text-sm text-rose-600">{(erroLista as Error).message}</p>}
-          {!isLoading && !erroLista && lista.length === 0 && <p className="rounded-lg border border-slate-200/80 bg-card/95 py-10 text-center text-sm text-muted-foreground">Nenhum registro neste filtro.</p>}
-          {lista.map((p) => {
-            const st = getPedidoStatus(p.status);
-            const status = String(p.status).toUpperCase();
-            const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
-            const aberto = linhaAberta === p.id;
-            const local = [p.cliente_fantasia && p.cliente_fantasia !== p.cliente_nome ? p.cliente_fantasia : null, [p.cliente_cidade, p.cliente_uf].filter(Boolean).join("/") || null, p.grupo_nome ? `Grupo ${p.grupo_nome}` : null].filter(Boolean).join(" · ");
-            return (
-              <div key={p.id} className={`rounded-lg border shadow-sm transition-colors ${aberto ? "border-primary/50 bg-slate-50/70" : "border-slate-200/80 bg-card/95"}`}>
-                <button type="button" aria-expanded={aberto} onClick={() => setLinhaAberta(aberto ? null : p.id)} className="block w-full px-4 py-3 text-left text-sm">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <span className="font-semibold">{pedidoNumero(p)}</span>
-                      {p.pedido_orcamento ? <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">Orçamento</span> : null}
-                      {p.numero_sap && <span className="ml-2 text-xs text-muted-foreground">SAP {p.numero_sap}</span>}
-                    </div>
-                    <span className="shrink-0 font-semibold">{fmtMoney(p.total)}</span>
-                  </div>
-                  <div className="mt-1 break-words">{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</div>
-                  {local && <div className="text-xs text-muted-foreground">{local}</div>}
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    {situacaoNaLista(p)}
-                    {incerto && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">envio incerto</span>}
-                    <span>{fmtDate(String(p.created_at ?? "").slice(0, 10))}</span>
-                    <span>· {p.vendedor_nome ?? p.vendedor ?? "—"}</span>
-                    <i className={`ml-auto text-base ${aberto ? "ri-arrow-up-s-line" : "ri-more-2-fill"}`} aria-hidden />
-                  </div>
-                  {status === "ERRO_SAP" && p.erro_mensagem && <div className="mt-1 text-xs text-rose-700">{p.erro_mensagem}</div>}
-                </button>
-                {aberto && <div className="grid grid-cols-2 gap-2 border-t border-slate-100 px-4 py-3">{acoesDoPedido(p, true)}</div>}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {FILTROS.map((f) => (
+                  <button key={f.chave} type="button" onClick={() => setFiltro(f.chave)}
+                    className={`rounded-full px-3.5 py-1.5 text-xs transition-colors ${filtro === f.chave ? "bg-primary font-semibold text-white shadow-sm" : "bg-slate-100 font-medium text-slate-600 hover:bg-slate-200"}`}>
+                    {f.label} ({contagem(f)})
+                  </button>
+                ))}
+                {filtrosAtivos > 0 && (
+                  <button type="button" onClick={() => setBusca2({})} className="rounded-full px-3 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800">
+                    <i className="ri-filter-off-line mr-1" />Limpar filtros
+                  </button>
+                )}
               </div>
-            );
-          })}
-        </div>
+              <p className="flex items-center gap-1.5 text-[11px] text-slate-400"><i className="ri-information-line text-sm" aria-hidden />Clique em uma linha para abrir a Árvore de Documentos SAP</p>
+            </div>
+          </div>
 
-        <div className="hidden bg-card/95 border border-slate-200/80 rounded-lg overflow-x-auto shadow-sm md:block">
-          <table className="w-full text-sm lg:min-w-[980px]">
-            <thead className="bg-slate-50/80 text-xs text-slate-500 uppercase">
-              <tr>
-                <th className="text-left px-4 py-3">Nº</th>
-                <th className="text-left px-4 py-3">Cliente</th>
-                <th className="text-left px-4 py-3">Representante</th>
-                <th className="text-left px-4 py-3">Data</th>
-                <th className="text-left px-4 py-3">Situação</th>
-                <th className="text-right px-4 py-3">Valor</th>
-                <th className="hidden text-center px-4 py-3 w-64 lg:table-cell">Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {semConexaoLista && !lista0 && <tr><td colSpan={7} className="text-center py-12 text-muted-foreground"><i className="ri-wifi-off-line mr-1" />Sem conexão — exibindo só os pedidos do aparelho.</td></tr>}
-              {!semConexaoLista && isLoading && <tr><td colSpan={7} className="text-center py-12 text-muted-foreground">Carregando...</td></tr>}
-              {!semConexaoLista && erroLista && <tr><td colSpan={7} className="text-center py-12 text-rose-600">{(erroLista as Error).message}</td></tr>}
-              {!isLoading && !erroLista && lista.length === 0 && <tr><td colSpan={7} className="text-center py-12 text-muted-foreground">Nenhum registro neste filtro.</td></tr>}
-              {lista.map((p) => {
-                const st = getPedidoStatus(p.status);
-                const status = String(p.status).toUpperCase();
-                const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
-                const aberto = linhaAberta === p.id;
-                const acoes = (rotulo: boolean) => acoesDoPedido(p, rotulo);
-                return (
-                  <Fragment key={p.id}>
-                  {/* Abaixo de 1024 px a coluna Ações some: tocar na linha abre as ações logo abaixo dela. */}
-                  <tr onClick={() => { if (!telaLarga()) setLinhaAberta(aberto ? null : p.id); }}
-                    className={`border-t border-slate-100 transition-colors hover:bg-slate-50/70 max-lg:cursor-pointer ${aberto ? "max-lg:bg-slate-50/70" : ""}`}>
-                    <td className="px-4 py-3 font-medium">
-                      {pedidoNumero(p)}
-                      {p.pedido_orcamento ? <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">Orçamento</span> : null}
-                      {p.numero_sap && <span className="block text-xs font-normal text-muted-foreground">SAP {p.numero_sap}</span>}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="block">{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</span>
-                      <span className="block text-xs text-muted-foreground">
-                        {[p.cliente_fantasia && p.cliente_fantasia !== p.cliente_nome ? p.cliente_fantasia : null, [p.cliente_cidade, p.cliente_uf].filter(Boolean).join("/") || null, p.grupo_nome ? `Grupo ${p.grupo_nome}` : null].filter(Boolean).join(" · ")}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">{p.vendedor_nome ?? p.vendedor ?? "—"}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{fmtDate(String(p.created_at ?? "").slice(0, 10))}</td>
-                    <td className="px-4 py-3">
+          {/* Celular (abaixo de 768 px): um cartão por pedido; tocar abre as ações, que quebram linha (sem rolar para o lado). */}
+          <div className="space-y-2 p-3 md:hidden">
+            {semConexaoLista && !lista0 && <p className="rounded-lg border border-slate-200/80 bg-card/95 py-10 text-center text-sm text-muted-foreground"><i className="ri-wifi-off-line mr-1" />Sem conexão — exibindo só os pedidos do aparelho.</p>}
+            {!semConexaoLista && isLoading && <p className="py-10 text-center text-sm text-muted-foreground">Carregando...</p>}
+            {!semConexaoLista && erroLista && <p className="py-10 text-center text-sm text-rose-600">{(erroLista as Error).message}</p>}
+            {!isLoading && !erroLista && lista.length === 0 && <p className="rounded-lg border border-slate-200/80 bg-card/95 py-10 text-center text-sm text-muted-foreground">Nenhum registro neste filtro.</p>}
+            {lista.map((p) => {
+              const st = getPedidoStatus(p.status);
+              const status = String(p.status).toUpperCase();
+              const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
+              const aberto = linhaAberta === p.id;
+              const local = [p.cliente_fantasia && p.cliente_fantasia !== p.cliente_nome ? p.cliente_fantasia : null, [p.cliente_cidade, p.cliente_uf].filter(Boolean).join("/") || null, p.grupo_nome ? `Grupo ${p.grupo_nome}` : null].filter(Boolean).join(" · ");
+              return (
+                <div key={p.id} className={`rounded-lg border shadow-sm transition-colors ${aberto ? "border-primary/50 bg-slate-50/70" : "border-slate-200/80 bg-card/95"}`}>
+                  <button type="button" aria-expanded={aberto} onClick={() => setLinhaAberta(aberto ? null : p.id)} className="block w-full px-4 py-3 text-left text-sm">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="font-semibold">{pedidoNumero(p)}</span>
+                        {p.pedido_orcamento ? <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">Orçamento</span> : null}
+                        {p.numero_sap && <span className="ml-2 text-xs text-muted-foreground">SAP {p.numero_sap}</span>}
+                      </div>
+                      <span className="shrink-0 text-right font-semibold">{fmtMoney(p.total)}<span className="block text-[11px] font-normal text-slate-500">{p.total_com_impostos != null ? `${fmtMoney(p.total_com_impostos)} c/ impostos` : "s/ impostos"}</span></span>
+                    </div>
+                    <div className="mt-1 break-words">{p.cliente_codigo_sap && <span className="text-slate-500">{p.cliente_codigo_sap} · </span>}{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</div>
+                    {local && <div className="text-xs text-muted-foreground">{local}</div>}
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       {situacaoNaLista(p)}
-                      {incerto && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800" title="Envio aguardando conferência do administrador">envio incerto</span>}
-                      {status === "ERRO_SAP" && p.erro_mensagem && <span className="mt-1 block max-w-xs truncate text-xs text-rose-700" title={p.erro_mensagem}>{p.erro_mensagem}</span>}
-                    </td>
-                    <td className="px-4 py-3 text-right font-semibold">{fmtMoney(p.total)}</td>
-                    <td className="hidden px-4 py-3 lg:table-cell">
-                      <div className="flex justify-end gap-1">{acoes(false)}</div>
-                    </td>
-                  </tr>
-                  {aberto && (
-                    <tr className="bg-slate-50/70 lg:hidden">
-                      <td colSpan={6} className="px-4 pb-3 pt-1">
-                        <div className="flex flex-wrap gap-2">{acoes(true)}</div>
+                      {incerto && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">envio incerto</span>}
+                      <span>{fmtDate(String(p.created_at ?? "").slice(0, 10))}</span>
+                      <span>· {p.vendedor_nome ?? p.vendedor ?? "—"}</span>
+                      <i className={`ml-auto text-base ${aberto ? "ri-arrow-up-s-line" : "ri-more-2-fill"}`} aria-hidden />
+                    </div>
+                    {status === "ERRO_SAP" && p.erro_mensagem && <div className="mt-1 text-xs text-rose-700">{p.erro_mensagem}</div>}
+                    {p.situacao_sap && p.pct_entregue_sap != null && <div className="mt-3"><ProgressoSap p={p} /></div>}
+                  </button>
+                  {aberto && <div className="grid grid-cols-2 gap-2 border-t border-slate-100 px-4 py-3">{acoesDoPedido(p, true)}</div>}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th className="whitespace-nowrap px-4 py-3.5">Nº / SAP</th>
+                  <th className="min-w-[240px] px-4 py-3.5">Cliente</th>
+                  <th className="hidden px-4 py-3.5 lg:table-cell">Representante</th>
+                  <th className="px-4 py-3.5">Data</th>
+                  <th className="px-4 py-3.5">Status global</th>
+                  <th className="min-w-[190px] px-4 py-3.5">Progresso (entrega / fatura)</th>
+                  <th className="px-4 py-3.5 text-right">Valor s/ impostos</th>
+                  <th className="px-4 py-3.5 text-right" title="Estimativa do portal (CBS/IBS, ICMS e IPI cadastrados); o valor final é o da NF-e do SAP">Valor c/ impostos</th>
+                  <th className="px-4 py-3.5 text-center">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {semConexaoLista && !lista0 && <tr><td colSpan={9} className="py-12 text-center text-muted-foreground"><i className="ri-wifi-off-line mr-1" />Sem conexão — exibindo só os pedidos do aparelho.</td></tr>}
+                {!semConexaoLista && isLoading && <tr><td colSpan={9} className="py-12 text-center text-muted-foreground">Carregando...</td></tr>}
+                {!semConexaoLista && erroLista && <tr><td colSpan={9} className="py-12 text-center text-rose-600">{(erroLista as Error).message}</td></tr>}
+                {!isLoading && !erroLista && lista.length === 0 && <tr><td colSpan={9} className="py-12 text-center text-muted-foreground">Nenhum registro neste filtro.</td></tr>}
+                {lista.map((p) => {
+                  const status = String(p.status).toUpperCase();
+                  const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
+                  const temFluxo = !p.pedido_orcamento && NO_SAP.concat("CANCELADO").includes(status) && Boolean(p.numero_sap || p.situacao_sap);
+                  const local = [p.cliente_fantasia && p.cliente_fantasia !== p.cliente_nome ? p.cliente_fantasia : null, [p.cliente_cidade, p.cliente_uf].filter(Boolean).join("/") || null, p.grupo_nome ? `Grupo ${p.grupo_nome}` : null].filter(Boolean).join(" • ");
+                  return (
+                    <tr key={p.id} onClick={() => setViewId(p.id)} className="cursor-pointer transition-colors hover:bg-slate-50/70">
+                      <td className="px-4 py-4 align-middle">
+                        <span className="block whitespace-nowrap font-bold text-slate-900">{pedidoNumero(p)}</span>
+                        {p.pedido_orcamento ? <span className="mt-0.5 inline-block rounded-full bg-violet-100 px-2 py-0.5 text-[11px] text-violet-700">Orçamento</span> : null}
+                        {p.numero_sap && <span className="block whitespace-nowrap text-xs text-slate-500">SAP {p.numero_sap}</span>}
+                      </td>
+                      <td className="px-4 py-4 align-middle">
+                        <span className="block font-semibold text-slate-800">{p.cliente_codigo_sap && <span className="font-medium text-slate-500">{p.cliente_codigo_sap} · </span>}{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</span>
+                        {local && <span className="block text-xs text-slate-500">{local}</span>}
+                      </td>
+                      <td className="hidden px-4 py-4 align-middle text-slate-600 lg:table-cell">{p.vendedor_nome ?? p.vendedor ?? "—"}</td>
+                      <td className="whitespace-nowrap px-4 py-4 align-middle text-slate-600">{fmtDate(String(p.created_at ?? "").slice(0, 10))}</td>
+                      <td className="px-4 py-4 align-middle">
+                        {situacaoNaLista(p)}
+                        {incerto && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800" title="Envio aguardando conferência do administrador">envio incerto</span>}
+                        {status === "ERRO_SAP" && p.erro_mensagem && <span className="mt-1 block max-w-xs truncate text-xs text-rose-700" title={p.erro_mensagem}>{p.erro_mensagem}</span>}
+                      </td>
+                      <td className="px-4 py-4 align-middle"><ProgressoSap p={p} /></td>
+                      <td className="whitespace-nowrap px-4 py-4 text-right align-middle font-bold text-slate-900">{fmtMoney(p.total)}</td>
+                      <td className="whitespace-nowrap px-4 py-4 text-right align-middle" title="Estimativa do portal; o valor final é o da NF-e do SAP">
+                        {p.total_com_impostos != null
+                          ? <><span className="block font-bold text-slate-900">{fmtMoney(p.total_com_impostos)}</span><span className="block text-[10px] font-normal text-slate-400">estimado</span></>
+                          : <span className="text-xs text-slate-400" title="Sem alíquota de CBS/IBS cadastrada para a data de faturamento">—</span>}
+                      </td>
+                      <td className="px-4 py-4 align-middle">
+                        <div className="flex items-center justify-center gap-1">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); setViewId(p.id); }} title={temFluxo ? "Abrir o fluxo de documentos" : "Abrir"}
+                            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-200">
+                            <i className="ri-eye-line" aria-hidden />{temFluxo ? "Fluxo" : "Abrir"}
+                          </button>
+                          <button type="button" aria-label={`Mais ações de ${pedidoNumero(p)}`} aria-haspopup="menu"
+                            onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu(menu?.p.id === p.id ? null : { p, x: r.right, y: r.bottom }); }}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800">
+                            <i className="ri-more-2-fill" aria-hidden />
+                          </button>
+                        </div>
                       </td>
                     </tr>
-                  )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {menu && (() => {
+          const p = menu.p;
+          const status = String(p.status).toUpperCase();
+          const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
+          const fechar = () => setMenu(null);
+          const item = (icone: string, texto: string, acao: () => void, perigo = false) => (
+            <button type="button" role="menuitem" onClick={() => { fechar(); acao(); }}
+              className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium ${perigo ? "text-rose-700 hover:bg-rose-50" : "text-slate-700 hover:bg-slate-50"}`}>
+              <i className={`${icone} text-sm`} aria-hidden />{texto}
+            </button>
+          );
+          const baixo = menu.y + 180 < window.innerHeight;
+          return (
+            <>
+              <button type="button" aria-label="Fechar menu de ações" className="fixed inset-0 z-40 cursor-default" onClick={fechar} />
+              <div role="menu" className="fixed z-50 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+                style={{ left: Math.max(8, menu.x - 176), ...(baixo ? { top: menu.y + 4 } : { bottom: window.innerHeight - menu.y + 40 }) }}>
+                {item("ri-file-pdf-2-line", "Baixar PDF", () => pedidosApi.pdf(p.id).catch((e: Error) => toast.error(e.message)))}
+                {!["RASCUNHO", "CANCELADO"].includes(status) && item("ri-mail-send-line", "Enviar por e-mail", () => setEmailId(p.id))}
+                {EDITAVEIS.includes(status) && !incerto && item("ri-edit-line", "Editar", () => openEdit(p.id))}
+                {EXCLUIVEIS.includes(status) && !incerto && item("ri-delete-bin-line", "Excluir", () => setExcluindo(p), true)}
+              </div>
+            </>
+          );
+        })()}
       </div>
 
       {viewId != null && (
@@ -942,6 +1015,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
   });
   const [motivo, setMotivo] = useState<{ tipo: "cancelar"; texto: string } | null>(null);
   const [justificativa, setJustificativa] = useState<string | null>(null);
+  const [aba, setAba] = useState<"fluxo" | "itens" | "historico" | null>(null);
   const chaveRepetir = useRef(novaChave());
 
   const acao = useMutation({
@@ -988,139 +1062,212 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
   const observacao = p.observacao ?? p.observacoes;
   const aprovacaoPendente = p.aprovacoes.find((a) => a.status === "PENDENTE");
   const precisaAprovacao = p.regras_resultado?.situacao === "REQUER_APROVACAO";
+  // Abas do visualizador (layout aprovado no modelo HTML): o fluxo de documentos só existe depois do envio ao SAP.
+  const temFluxo = !orc && ["TXT_GERADO", "ENVIADO_SAP", "IMPORTADO", "CANCELADO"].includes(p.status);
+  const abaAtual = aba === "fluxo" && !temFluxo ? "itens" : aba ?? (temFluxo ? "fluxo" : "itens");
+  const abas: ["fluxo" | "itens" | "historico", string, string][] = [
+    ...(temFluxo ? [["fluxo", "ri-git-branch-line", "Fluxo de Documentos (Árvore)"] as ["fluxo", string, string]] : []),
+    ["itens", "ri-box-3-line", "Itens e Impostos"],
+    ["historico", "ri-history-line", "Histórico & Observações"],
+  ];
+  const sap = p.acompanhamento_sap;
+  const comSap = Boolean(sap && Object.keys(sap.itens).length > 0);
+  const representante = p.representante ? `${p.representante.nome}${p.representante.codigo ? ` (${p.representante.codigo})` : ""}` : p.vendedor;
+  const unidades = p.itens.reduce((t, it) => t + Number(it.quantidade || 0), 0);
+
+  const cabecalho = (
+    <>
+      <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl font-extrabold tracking-tight text-slate-900">{orc ? "Orçamento" : "Pedido"} {pedidoNumero(p)}</h2>
+              <span className={`inline-flex items-center gap-1.5 rounded-full border border-black/5 px-2.5 py-0.5 text-xs font-semibold ${status.color}`}>{"icone" in status && <i className={status.icone} aria-hidden />}{status.label}</span>
+            </div>
+            <div className="text-right">
+              <p className="text-[10px] font-semibold uppercase leading-none tracking-wide text-slate-400">Total do {orc ? "orçamento" : "pedido"}</p>
+              <p className="mt-0.5 text-xl font-extrabold text-slate-900">{fmtMoney(p.total)}</p>
+            </div>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+            <Link to={`/cliente/${p.cliente_id}`} className="font-medium text-slate-700 hover:underline">{p.cliente?.razao_social ?? p.cliente_nome ?? "—"}</Link>
+            {p.numero_sap && <><span>·</span><span>Ordem SAP <strong className="font-semibold text-slate-700">{p.numero_sap}</strong></span></>}
+            {representante && <><span>·</span><span className="font-medium text-slate-600">{representante}</span></>}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1 font-medium text-slate-700"><i className="ri-calendar-line text-primary" aria-hidden />Entrega desejada <strong className="text-slate-900">{fmtDate(p.data_entrega)}</strong></span>
+            {p.condicao_pagamento && <><span>·</span><span>{p.condicao_pagamento}</span></>}
+            <span>·</span><span>{p.itens.length} {p.itens.length === 1 ? "item" : "itens"}, {unidades.toLocaleString("pt-BR")} un.</span>
+          </div>
+        </div>
+        <button type="button" aria-label="Fechar" onClick={onClose} className="shrink-0 rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><i className="ri-close-line text-xl" /></button>
+      </div>
+
+      <div className="shrink-0 space-y-3 border-b border-slate-200 bg-slate-50/90 px-5 py-3.5">
+        <ResumoSap a={sap} />
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+          <BotaoMini icone="ri-file-pdf-2-line" onClick={() => pedidosApi.pdf(p.id).catch((e: Error) => toast.error(e.message))}>PDF</BotaoMini>
+          {p.pode_enviar_email !== false && <BotaoMini icone="ri-mail-send-line" onClick={onEmail}>E-mail</BotaoMini>}
+          {p.pode_cancelar && !orc && <BotaoMini icone="ri-close-circle-line" onClick={() => setMotivo({ tipo: "cancelar", texto: "" })}>Cancelar pedido</BotaoMini>}
+          {orc && p.status === "ORCAMENTO" && <BotaoMini icone="ri-thumb-down-line" onClick={() => setMotivo({ tipo: "cancelar", texto: "" })}>Marcar como perdido</BotaoMini>}
+          {!orc && ["PENDENTE_TXT", "TXT_GERADO", "ENVIADO_SAP", "IMPORTADO", "ERRO_SAP", "AGUARDANDO_APROVACAO"].includes(p.status) && (
+            <BotaoMini icone="ri-repeat-line" disabled={acao.isPending} onClick={() => acao.mutate(async () => {
+              const r = await pedidosApi.repetir(p.id, chaveRepetir.current);
+              toast.success(r.repetido ? "Rascunho já criado antes; abrindo." : "Novo rascunho criado. Revise e confirme.");
+              onEditarNovo(r.pedido);
+            })}>Repetir Pedido</BotaoMini>
+          )}
+          {p.pode_editar && <BotaoMini icone="ri-edit-line" onClick={onEdit}>{p.status === "RASCUNHO" ? "Revisar e confirmar" : "Editar"}</BotaoMini>}
+          {p.pode_converter && (
+            <BotaoMini primario icone="ri-arrow-right-circle-line" disabled={acao.isPending} onClick={() => acao.mutate(async () => {
+              const r = await pedidosApi.converter(p.id);
+              toast.success(r.repetido ? "Este orçamento já tinha sido convertido; abrindo o pedido." : "Pedido criado como rascunho. Revise as mudanças e confirme.");
+              onEditarNovo(r.pedido);
+            })}>Converter em pedido</BotaoMini>
+          )}
+          {p.pode_solicitar_aprovacao && precisaAprovacao && (
+            <BotaoMini icone="ri-shield-user-line" onClick={() => setJustificativa("")}>Solicitar aprovação</BotaoMini>
+          )}
+          {p.pode_enviar && (
+            <BotaoMini primario icone="ri-send-plane-line" disabled={acao.isPending} onClick={() => acao.mutate(async () => {
+              const r = await pedidosApi.enviar(p.id);
+              toast.success(`Enviado ao SAP (${r.fileName}). A confirmação chega pelo retorno automático.`);
+            })}>{acao.isPending ? "Enviando..." : p.status === "ERRO_SAP" ? "Reenviar ao SAP" : "Enviar ao SAP"}</BotaoMini>
+          )}
+          </div>
+          <span className="flex items-center gap-1 text-[11px] font-medium text-slate-500"><i className="ri-time-line text-slate-400" aria-hidden />Criado em {fmtDate(p.created_at)}</span>
+        </div>
+      </div>
+
+      <div role="tablist" aria-label="Seções do pedido" className="flex shrink-0 items-center gap-6 overflow-x-auto overflow-y-hidden border-b border-slate-200 bg-white px-5">
+        {abas.map(([k, icone, texto]) => (
+          <button key={k} type="button" role="tab" aria-selected={abaAtual === k} onClick={() => setAba(k)}
+            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 py-3 text-xs ${abaAtual === k ? "border-primary font-bold text-primary-700" : "border-transparent font-semibold text-slate-500 hover:text-slate-800"}`}>
+            <i className={icone} aria-hidden />{texto}
+          </button>
+        ))}
+      </div>
+    </>
+  );
 
   return (
-    <Drawer titulo={`${orc ? "Orçamento" : "Pedido"} ${pedidoNumero(p)}`} subtitulo={status.label} onClose={onClose}
-      rodape={(
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between">
-            <div className="text-xl font-semibold">Total: {fmtMoney(p.total)}</div>
-            {situacaoNaLista(p)}
-          </div>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Botao icone="ri-file-pdf-2-line" onClick={() => pedidosApi.pdf(p.id).catch((e: Error) => toast.error(e.message))}>PDF</Botao>
-            {p.pode_enviar_email !== false && <Botao icone="ri-mail-send-line" onClick={onEmail}>Enviar por e-mail</Botao>}
-            {p.pode_cancelar && !orc && <Botao icone="ri-close-circle-line" onClick={() => setMotivo({ tipo: "cancelar", texto: "" })}>Cancelar pedido</Botao>}
-            {orc && p.status === "ORCAMENTO" && <Botao icone="ri-thumb-down-line" onClick={() => setMotivo({ tipo: "cancelar", texto: "" })}>Marcar como perdido</Botao>}
-            {!orc && ["PENDENTE_TXT", "TXT_GERADO", "ENVIADO_SAP", "IMPORTADO", "ERRO_SAP", "AGUARDANDO_APROVACAO"].includes(p.status) && (
-              <Botao icone="ri-repeat-line" disabled={acao.isPending} onClick={() => acao.mutate(async () => {
-                const r = await pedidosApi.repetir(p.id, chaveRepetir.current);
-                toast.success(r.repetido ? "Rascunho já criado antes; abrindo." : "Novo rascunho criado. Revise e confirme.");
-                onEditarNovo(r.pedido);
-              })}>Repetir pedido</Botao>
-            )}
-            {p.pode_editar && <Botao icone="ri-edit-line" onClick={onEdit}>{p.status === "RASCUNHO" ? "Revisar e confirmar" : "Editar"}</Botao>}
-            {p.pode_converter && (
-              <Botao primario icone="ri-arrow-right-circle-line" disabled={acao.isPending} onClick={() => acao.mutate(async () => {
-                const r = await pedidosApi.converter(p.id);
-                toast.success(r.repetido ? "Este orçamento já tinha sido convertido; abrindo o pedido." : "Pedido criado como rascunho. Revise as mudanças e confirme.");
-                onEditarNovo(r.pedido);
-              })}>Converter em pedido</Botao>
-            )}
-            {p.pode_solicitar_aprovacao && precisaAprovacao && (
-              <Botao icone="ri-shield-user-line" onClick={() => setJustificativa("")}>Solicitar aprovação</Botao>
-            )}
-            {p.pode_enviar && (
-              <Botao primario icone="ri-send-plane-line" disabled={acao.isPending} onClick={() => acao.mutate(async () => {
-                const r = await pedidosApi.enviar(p.id);
-                toast.success(`Enviado ao SAP (${r.fileName}). A confirmação chega pelo retorno automático.`);
-              })}>{acao.isPending ? "Enviando..." : p.status === "ERRO_SAP" ? "Reenviar ao SAP" : "Enviar ao SAP"}</Botao>
-            )}
-          </div>
-        </div>
-      )}>
-      <div className="space-y-5 p-5 sm:p-6">
-        {p.status === "ERRO_SAP" && (
-          <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
-            <p className="font-semibold"><i className="ri-error-warning-line mr-1" />O SAP recusou este pedido</p>
-            <p className="mt-1">{p.erro_mensagem ?? "Motivo não informado pelo SAP."}</p>
-            <p className="mt-1 text-xs">Corrija o pedido (Editar) e envie de novo. O histórico das tentativas fica guardado.</p>
-            {p.erro_detalhe && (
-              <details className="mt-2 text-xs"><summary className="cursor-pointer">Detalhe técnico</summary><pre className="mt-1 whitespace-pre-wrap break-all font-mono">{p.erro_detalhe}</pre></details>
-            )}
+    <Drawer titulo={`${orc ? "Orçamento" : "Pedido"} ${pedidoNumero(p)}`} cabecalho={cabecalho} onClose={onClose}>
+      <div className="space-y-4 p-5">
+    {p.status === "ERRO_SAP" && (
+      <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+        <p className="font-semibold"><i className="ri-error-warning-line mr-1" />O SAP recusou este pedido</p>
+        <p className="mt-1">{p.erro_mensagem ?? "Motivo não informado pelo SAP."}</p>
+        <p className="mt-1 text-xs">Corrija o pedido (Editar) e envie de novo. O histórico das tentativas fica guardado.</p>
+        {p.erro_detalhe && (
+          <details className="mt-2 text-xs"><summary className="cursor-pointer">Detalhe técnico</summary><pre className="mt-1 whitespace-pre-wrap break-all font-mono">{p.erro_detalhe}</pre></details>
+        )}
+      </div>
+    )}
+    {p.status === "IMPORTADO" && p.acompanhamento_sap && <AlertaAnaliseSap a={p.acompanhamento_sap} />}
+    {["TXT_GERADO", "ENVIADO_SAP"].includes(p.status) && (
+      <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+        <i className="ri-time-line mr-1" />{p.situacao_sap === "RECEBIDO"
+          ? "Recebido pelo SAP. Aguardando a criação do pedido (o retorno é lido automaticamente)."
+          : `Enviado ao SAP ${ultimoEnvio ? `em ${dataHoraBr(ultimoEnvio.criado_em)}` : ""}. Aguardando o SAP pegar o arquivo (lido automaticamente).`}
+      </div>
+    )}
+    {ultimoEnvio && ["INCERTO", "PREPARANDO"].includes(ultimoEnvio.status) && (
+      <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <p className="font-semibold"><i className="ri-question-line mr-1" />Envio com resultado incerto</p>
+        <p className="mt-1">Não dá para saber se o SAP recebeu a tentativa {ultimoEnvio.tentativa}. O pedido não será reenviado até o administrador conferir no SAP.</p>
+        {p.pode_conferir_envio && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Botao icone="ri-check-line" onClick={() => { const obs = window.prompt("Observação da conferência (opcional):") ?? ""; acao.mutate(() => pedidosApi.conferirEnvio(p.id, "RECEBIDO", obs)); }}>SAP recebeu</Botao>
+            <Botao icone="ri-close-line" onClick={() => { const obs = window.prompt("Observação da conferência (opcional):") ?? ""; acao.mutate(() => pedidosApi.conferirEnvio(p.id, "NAO_RECEBIDO", obs)); }}>SAP não recebeu (liberar reenvio)</Botao>
           </div>
         )}
-        {p.status === "IMPORTADO" && p.acompanhamento_sap && <AlertaAnaliseSap a={p.acompanhamento_sap} />}
-        {p.status === "IMPORTADO" && !p.acompanhamento_sap?.em_analise && (
-          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            <i className="ri-checkbox-circle-line mr-1" />Pedido criado no SAP com o número <b>{p.numero_sap ?? "(não informado)"}</b>{status.label !== "Criado no SAP" ? ` · ${status.label}` : ""}.
-          </div>
-        )}
-        {["TXT_GERADO", "ENVIADO_SAP"].includes(p.status) && (
-          <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-            <i className="ri-time-line mr-1" />{p.situacao_sap === "RECEBIDO"
-              ? "Recebido pelo SAP. Aguardando a criação do pedido (o retorno é lido automaticamente)."
-              : `Enviado ao SAP ${ultimoEnvio ? `em ${dataHoraBr(ultimoEnvio.criado_em)}` : ""}. Aguardando o SAP pegar o arquivo (lido automaticamente).`}
-          </div>
-        )}
-        {ultimoEnvio && ["INCERTO", "PREPARANDO"].includes(ultimoEnvio.status) && (
-          <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            <p className="font-semibold"><i className="ri-question-line mr-1" />Envio com resultado incerto</p>
-            <p className="mt-1">Não dá para saber se o SAP recebeu a tentativa {ultimoEnvio.tentativa}. O pedido não será reenviado até o administrador conferir no SAP.</p>
-            {p.pode_conferir_envio && (
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Botao icone="ri-check-line" onClick={() => { const obs = window.prompt("Observação da conferência (opcional):") ?? ""; acao.mutate(() => pedidosApi.conferirEnvio(p.id, "RECEBIDO", obs)); }}>SAP recebeu</Botao>
-                <Botao icone="ri-close-line" onClick={() => { const obs = window.prompt("Observação da conferência (opcional):") ?? ""; acao.mutate(() => pedidosApi.conferirEnvio(p.id, "NAO_RECEBIDO", obs)); }}>SAP não recebeu (liberar reenvio)</Botao>
-              </div>
-            )}
-          </div>
-        )}
-        {p.status === "AGUARDANDO_APROVACAO" && aprovacaoPendente && (
-          <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            <i className="ri-shield-user-line mr-1" />Aguardando aprovação do Comercial desde {dataHoraBr(aprovacaoPendente.solicitado_em)} (pedido por {aprovacaoPendente.solicitado_por_nome}).
-          </div>
-        )}
-        {p.status === "REPROVADO" && p.aprovacoes[0]?.status === "REPROVADO" && (
-          <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
-            <p className="font-semibold">Reprovado por {p.aprovacoes[0].decidido_por_nome} em {dataHoraBr(p.aprovacoes[0].decidido_em)}</p>
-            <p className="mt-1">Motivo: {p.aprovacoes[0].motivo}</p>
-            <p className="mt-1 text-xs">Corrija o pedido ou solicite nova aprovação com justificativa.</p>
-          </div>
-        )}
-        {p.revalidacao && p.status === "RASCUNHO" && <RevalidacaoPainel revalidacao={p.revalidacao} />}
+      </div>
+    )}
+    {p.status === "AGUARDANDO_APROVACAO" && aprovacaoPendente && (
+      <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <i className="ri-shield-user-line mr-1" />Aguardando aprovação do Comercial desde {dataHoraBr(aprovacaoPendente.solicitado_em)} (pedido por {aprovacaoPendente.solicitado_por_nome}).
+      </div>
+    )}
+    {p.status === "REPROVADO" && p.aprovacoes[0]?.status === "REPROVADO" && (
+      <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+        <p className="font-semibold">Reprovado por {p.aprovacoes[0].decidido_por_nome} em {dataHoraBr(p.aprovacoes[0].decidido_em)}</p>
+        <p className="mt-1">Motivo: {p.aprovacoes[0].motivo}</p>
+        <p className="mt-1 text-xs">Corrija o pedido ou solicite nova aprovação com justificativa.</p>
+      </div>
+    )}
+    {p.revalidacao && p.status === "RASCUNHO" && <RevalidacaoPainel revalidacao={p.revalidacao} />}
 
-        <DadosPrincipais principais={principais} demais={demais} />
-        <PanoramaPedido p={p} nome={`${orc ? "Orçamento" : "Pedido"} ${pedidoNumero(p)}`} situacao={status.label} />
-        {!orc && ["TXT_GERADO", "ENVIADO_SAP", "IMPORTADO", "CANCELADO"].includes(p.status) && <PainelAcompanhamentoSap p={p} />}
-        {(observacao || p.observacao_interna) && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {p.observacao_interna && (
-              <div className="rounded-md border border-slate-200/80 bg-slate-50/60 p-3">
-                <p className="text-xs font-medium uppercase text-muted-foreground"><i className="ri-lock-line mr-1" />Observação interna</p>
-                <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-700">{p.observacao_interna}</p>
-              </div>
-            )}
-            {observacao && (
-              <div className="rounded-md border border-slate-200/80 bg-slate-50/60 p-3">
-                <p className="text-xs font-medium uppercase text-muted-foreground"><i className="ri-file-text-line mr-1" />Observações para NF-e</p>
-                <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-700">{observacao}</p>
-              </div>
-            )}
-          </div>
+        {abaAtual === "fluxo" && <FluxoDocumentosSap p={p} />}
+
+        {abaAtual === "itens" && (
+          <>
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500">
+                    <th className="px-3 py-2.5">Item / Produto</th>
+                    <th className="px-3 py-2.5 text-center">Pedida</th>
+                    {comSap && <><th className="px-3 py-2.5 text-center">Entregue</th><th className="px-3 py-2.5 text-center">Faturada</th></>}
+                    <th className="px-3 py-2.5 text-right">{comSap ? "Preço SAP" : "Preço unit."}</th>
+                    <th className="px-3 py-2.5 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {p.itens.length === 0 && <tr><td colSpan={comSap ? 6 : 4} className="px-3 py-6 text-muted-foreground">Sem itens.</td></tr>}
+                  {p.itens.map((item, i) => {
+                    const s = itemSap(sap, i);
+                    const menor = s?.qtd_confirmada != null && Number(s.qtd_confirmada) < Number(s.qtd_pedida ?? item.quantidade);
+                    return (
+                      <tr key={item.id ?? item.produto_id} className="hover:bg-slate-50/70">
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-slate-800">{item.descricao}</div>
+                          <div className="text-[11px] text-slate-400">{comSap ? `Pos. ${s?.item_sap ?? (i + 1) * 10} · ` : ""}SAP {item.codigo ?? "—"}{item.desconto_pct ? ` · desconto ${item.desconto_pct}%` : ""}</div>
+                          {s?.motivo_recusa && <div className="text-[11px] text-rose-700">Recusado: {s.motivo_recusa}</div>}
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
+                          {item.quantidade}
+                          {menor && <div className="text-[10px] font-medium text-amber-700" title={`O SAP confirmou menos que o pedido${s?.data_confirmada ? ` (para ${fmtDate(s.data_confirmada)})` : ""}`}><i className="ri-alert-line" /> confirmada {s?.qtd_confirmada}</div>}
+                        </td>
+                        {comSap && <><td className="px-3 py-2.5 text-center font-semibold text-sky-700">{s ? s.qtd_entregue : "—"}</td><td className="px-3 py-2.5 text-center font-semibold text-emerald-700">{s ? s.qtd_faturada : "—"}</td></>}
+                        <td className="px-3 py-2.5 text-right text-slate-600">{fmtMoney(comSap && s?.preco_aplicado != null ? s.preco_aplicado : item.preco_unitario)}</td>
+                        <td className="px-3 py-2.5 text-right font-bold text-slate-900">{fmtMoney(item.valor_total)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500">
+              <i className="ri-shield-check-line shrink-0 text-base text-emerald-600" aria-hidden />
+              Impostos (ICMS, IPI e CBS/IBS) estimados pelo portal; o valor final é o da NF-e emitida pelo SAP.
+            </div>
+            <DadosPrincipais principais={principais} demais={demais} />
+            <PanoramaPedido p={p} nome={`${orc ? "Orçamento" : "Pedido"} ${pedidoNumero(p)}`} situacao={status.label} />
+            <RegrasPainel recolhivel ocorrencias={ocorrencias} titulo={`Regras comerciais (avaliadas na última gravação${orc ? ", apenas informativas no orçamento" : ""})`} />
+          </>
         )}
+
+        {abaAtual === "historico" && (
+          <div className="space-y-5">
+            {(observacao || p.observacao_interna) && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {p.observacao_interna && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5">
+                    <p className="mb-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-amber-800"><i className="ri-lock-line" aria-hidden />Observação interna</p>
+                    <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700">{p.observacao_interna}</p>
+                  </div>
+                )}
+                {observacao && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <p className="mb-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-700"><i className="ri-file-text-line" aria-hidden />Observação para NF-e</p>
+                    <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700">{observacao}</p>
+                  </div>
+                )}
+              </div>
+            )}
+            {!orc && <TimelineSap p={p} />}
         {p.motivo_perda && <p className="text-sm text-muted-foreground">Motivo do encerramento: {p.motivo_perda}</p>}
-
-        <div className="border border-slate-200/80 rounded-lg overflow-x-auto">
-          <table className="w-full min-w-[620px] text-sm">
-            <thead className="bg-slate-50/80 text-slate-500">
-              <tr><th className="text-left px-4 py-3">Produto</th><th className="text-right px-4 py-3">Qtd</th><th className="text-right px-4 py-3">Preço tabela</th><th className="text-right px-4 py-3">Preço unit.</th><th className="text-right px-4 py-3">Total</th></tr>
-            </thead>
-            <tbody>
-              {p.itens.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-muted-foreground">Sem itens.</td></tr>}
-              {p.itens.map((item) => (
-                <tr key={item.id ?? item.produto_id} className="border-t border-slate-100">
-                  <td className="px-4 py-3"><div className="font-semibold">{item.descricao}</div><div className="text-xs text-muted-foreground">SAP: {item.codigo ?? "—"}{item.desconto_pct ? ` · desconto ${item.desconto_pct}%` : ""}</div></td>
-                  <td className="px-4 py-3 text-right">{item.quantidade}</td>
-                  <td className="px-4 py-3 text-right">{fmtMoney(item.preco_tabela)}</td>
-                  <td className="px-4 py-3 text-right">{fmtMoney(item.preco_unitario)}</td>
-                  <td className="px-4 py-3 text-right font-semibold">{fmtMoney(item.valor_total)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <RegrasPainel recolhivel ocorrencias={ocorrencias} titulo={`Regras comerciais (avaliadas na última gravação${orc ? ", apenas informativas no orçamento" : ""})`} />
 
         {p.aprovacoes.length > 0 && (
           <Secao titulo="Aprovações">
@@ -1145,7 +1292,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
 
         {p.cliente_id && <AnexosPainel clienteId={p.cliente_id} pedidoId={p.id} />}
 
-        <Secao titulo="Histórico">
+        <Secao titulo="Histórico no portal">
           {p.eventos.length === 0 ? <p className="text-sm text-muted-foreground">Sem eventos registrados (pedido anterior à Fase 2).</p> : (
             <ol className="space-y-1 text-sm">
               {p.eventos.map((e) => (
@@ -1159,6 +1306,8 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
           )}
         </Secao>
         {isAdmin && <p className="text-xs text-muted-foreground">Pedidos já enviados ao SAP não podem ser editados nem excluídos, nem pelo administrador.</p>}
+          </div>
+        )}
       </div>
 
       {motivo && (
@@ -1181,22 +1330,35 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
   );
 }
 
-function Drawer({ titulo, subtitulo, onClose, rodape, children }: { titulo: string; subtitulo?: string; onClose: () => void; rodape?: React.ReactNode; children: React.ReactNode }) {
+function Drawer({ titulo, subtitulo, cabecalho, onClose, rodape, children }: { titulo: string; subtitulo?: string; cabecalho?: React.ReactNode; onClose: () => void; rodape?: React.ReactNode; children: React.ReactNode }) {
+  // Com cabeçalho próprio (visualizador do pedido): no celular tudo rola junto; a partir do tablet o cabeçalho fica fixo.
   return (
     <div className="orders-overlay fixed inset-0 bg-slate-950/30 backdrop-blur-[2px] z-50 flex justify-end">
       <button type="button" aria-label="Fechar visualização" onClick={onClose} className="hidden flex-1 cursor-default md:block" />
-      <aside className="orders-drawer flex h-full w-full max-w-2xl flex-col bg-card border-l border-slate-200/80 shadow-xl">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <div>
-            <h3 className="font-semibold">{titulo}</h3>
-            {subtitulo && <p className="text-xs text-muted-foreground">{subtitulo}</p>}
+      <aside aria-label={titulo} className={`orders-drawer flex h-full w-full flex-col bg-card border-l border-slate-200/80 shadow-xl ${cabecalho ? "max-w-3xl overflow-y-auto sm:overflow-hidden" : "max-w-2xl"}`}>
+        {cabecalho ?? (
+          <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+            <div className="min-w-0">
+              <h3 className="font-semibold">{titulo}</h3>
+              {subtitulo && <p className="text-xs text-muted-foreground">{subtitulo}</p>}
+            </div>
+            <button type="button" aria-label="Fechar" onClick={onClose} className="h-9 w-9 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800"><i className="ri-close-line text-xl" /></button>
           </div>
-          <button type="button" aria-label="Fechar" onClick={onClose} className="h-9 w-9 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800"><i className="ri-close-line text-xl" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto">{children}</div>
+        )}
+        <div className={cabecalho ? "sm:flex-1 sm:overflow-y-auto" : "flex-1 overflow-y-auto"}>{children}</div>
         {rodape && <div className="border-t border-slate-100 bg-white/95 px-5 py-4 sm:px-6">{rodape}</div>}
       </aside>
     </div>
+  );
+}
+
+// Botão pequeno das ações rápidas do cabeçalho do pedido.
+function BotaoMini({ children, onClick, icone, primario = false, disabled = false }: { children: React.ReactNode; onClick: () => void; icone: string; primario?: boolean; disabled?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled}
+      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 ${primario ? "bg-primary text-white hover:bg-primary-600" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+      <i className={`${icone} ${primario ? "" : "text-slate-500"}`} aria-hidden />{children}
+    </button>
   );
 }
 
