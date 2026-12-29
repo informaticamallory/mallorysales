@@ -8,13 +8,12 @@ import {
 } from "@/lib/pedidos";
 
 // Lista as regras comerciais acionadas, com o efeito e o que o representante pode fazer.
-const REGRAS_OCULTAS_KEY = "crm.pedido.regras.ocultas";
 const RESUMO_EFEITO = { BLOQUEIO: ["bloqueio", "bloqueios"], APROVACAO: ["pede aprovação", "pedem aprovação"], AVISO: ["aviso", "avisos"] } as const;
 
-// recolhivel: mostra o botão Ocultar/Mostrar; oculto, fica só o resumo por tipo (a escolha fica guardada no aparelho).
+// recolhivel: mostra o botão Ocultar/Mostrar e sempre abre oculto (só o resumo por tipo); Mostrar vale só para aquela tela.
 export function RegrasPainel({ ocorrencias, titulo = "Regras comerciais", vazio, recolhivel = false }: { ocorrencias: Ocorrencia[]; titulo?: string; vazio?: string; recolhivel?: boolean }) {
-  const [ocultas, setOcultas] = useState(() => recolhivel && typeof window !== "undefined" && window.localStorage.getItem(REGRAS_OCULTAS_KEY) === "sim");
-  const alternar = () => { const v = !ocultas; setOcultas(v); window.localStorage.setItem(REGRAS_OCULTAS_KEY, v ? "sim" : "nao"); };
+  const [ocultas, setOcultas] = useState(recolhivel);
+  const alternar = () => setOcultas((v) => !v);
   if (!ocorrencias.length) {
     return vazio ? (
       <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">

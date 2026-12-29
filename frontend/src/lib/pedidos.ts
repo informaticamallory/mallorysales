@@ -80,7 +80,7 @@ export type Pedido = {
 };
 
 // Integração SAP em JSON (layout 1.0): situação resumida e acompanhamento a partir dos eventos do SAP.
-export type SituacaoSap = "RECEBIDO" | "CRIADO" | "EM_ANALISE" | "LIBERADO" | "EM_ENTREGA" | "FATURADO" | "CANCELADO";
+export type SituacaoSap = "RECEBIDO" | "CRIADO" | "EM_ANALISE" | "LIBERADO" | "EM_ENTREGA" | "EM_FATURAMENTO" | "FATURADO" | "CANCELADO";
 export type MensagemSap = { seq_item: string | null; tipo: string | null; codigo: string | null; texto: string | null };
 export type AcompanhamentoSap = {
   situacao: SituacaoSap | null;
