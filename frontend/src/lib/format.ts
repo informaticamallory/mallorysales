@@ -63,7 +63,7 @@ export const SITUACAO_SAP: Record<string, { label: string; color: string; icone:
   EM_ANALISE: { label: "Em análise no SAP", color: "bg-amber-100 text-amber-800", icone: "ri-alert-line" },
   LIBERADO: { label: "Liberado", color: "bg-teal-100 text-teal-700", icone: "ri-lock-unlock-line" },
   EM_ENTREGA: { label: "Remessa criada", color: "bg-cyan-100 text-cyan-700", icone: "ri-truck-line" },
-  EM_FATURAMENTO: { label: "Em faturamento", color: "bg-fuchsia-100 text-fuchsia-700", icone: "ri-file-list-3-line" },
+  EM_FATURAMENTO: { label: "SM - Em faturamento", color: "bg-fuchsia-100 text-fuchsia-700", icone: "ri-file-list-3-line" },
   FATURADO: { label: "Faturado", color: "bg-emerald-600 text-white", icone: "ri-receipt-line" },
   CANCELADO: { label: "Cancelado no SAP", color: "bg-slate-200 text-slate-600", icone: "ri-close-circle-line" },
 };
