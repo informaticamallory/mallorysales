@@ -2,8 +2,7 @@
 //   - Quantidade entregue por item: SAIDA_MERCADORIA sem SAIDA_MERCADORIA_ESTORNO posterior do mesmo documento.
 //   - Valor faturado: FATURAMENTO sem FATURAMENTO_ESTORNO do mesmo documento.
 //   - REMESSA_ELIMINADA anula tudo o que foi recebido daquela remessa.
-//   - Quantidade confirmada: com remessa ativa, é a soma das remessas (decisão do Comercial, 2026-12-29);
-//     sem remessa, vale a que o SAP mandou na CRIACAO ou na LIBERACAO.
+//   - Quantidade confirmada: a que o SAP mandou na CRIACAO, substituída pela da LIBERACAO; remessa não altera.
 //   - Refaturamento chega como novo FATURAMENTO (outro documento) e não substitui o anterior.
 // Situação para o representante (pedidos.situacao_sap):
 //   CANCELADO > FATURADO > EM_FATURAMENTO (saída da mercadoria sem estorno) > EM_ENTREGA (remessa criada) > EM_ANALISE (algum bloqueio ou incompleto, sem LIBERACAO) > LIBERADO > CRIADO.
@@ -60,10 +59,8 @@ export function calcularAcompanhamento(eventosEntrada) {
 
   const entregue = new Map();
   const faturada = new Map();
-  const naRemessa = new Map();
   for (const r of remessas.values()) {
     if (r.eliminada) continue;
-    for (const i of r.itens) somar(naRemessa, i?.seq_item, i?.quantidade);
     if (r.saida) for (const i of r.saida.itens) somar(entregue, i.seq_item, i.quantidade);
   }
   let valorFaturado = 0;
@@ -100,8 +97,6 @@ export function calcularAcompanhamento(eventosEntrada) {
     dados.qtd_confirmada = num(i.qtd_confirmada);
     if (i.data_confirmada) dados.data_confirmada = i.data_confirmada;
   }
-  // Com remessa ativa, a confirmada passa a ser o que foi para a(s) remessa(s), mesmo que o SAP tenha confirmado outro valor.
-  for (const [seq, qtd] of naRemessa) (itens[seq] ??= {}).qtd_confirmada = qtd;
   for (const seq of new Set([...entregue.keys(), ...faturada.keys()])) itens[seq] ??= {};
   for (const [seq, dados] of Object.entries(itens)) {
     dados.qtd_entregue = entregue.get(seq) ?? 0;

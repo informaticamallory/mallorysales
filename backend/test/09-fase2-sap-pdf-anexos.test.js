@@ -297,23 +297,17 @@ describe('Critério 6 — status de retorno confirma, rejeita e acompanha', () =
     assert.deepEqual(pd.acompanhamento_sap.eventos.map((e) => e.evento), ['CRIACAO', 'LIBERACAO', 'SAIDA_MERCADORIA', 'SAIDA_MERCADORIA_ESTORNO', 'FATURAMENTO']);
   });
 
-  test('confirmada: com remessa ativa vale a soma das remessas; remessa eliminada volta à do SAP', async () => {
+  test('confirmada: remessa não altera; vale a que o SAP mandou', async () => {
     const p = await novoPedido();
     const idPortal = await enviar(p);
     const conf = async () => (await get(`/api/pedidos/${p.id}`, 'rep_a')).data.pedido.acompanhamento_sap.itens;
     await retorno('status_rem_1.json', ev(idPortal, 'CRIACAO', 'CRIADO', { ordem_sap: '779',
-      itens: [{ seq_item: '001', qtd_pedida: 100, qtd_confirmada: 100 }, { seq_item: '002', qtd_pedida: 100 }] }));
-    assert.equal((await conf())['001'].qtd_confirmada, 100);
+      itens: [{ seq_item: '001', qtd_pedida: 100, qtd_confirmada: 0 }, { seq_item: '002', qtd_pedida: 100 }] }));
+    assert.equal((await conf())['001'].qtd_confirmada, 0);
     await retorno('status_rem_2.json', ev(idPortal, 'REMESSA', 'OK', { ordem_sap: '779', documento: '812',
       itens: [{ seq_item: '001', qtd_remessa: 4.0 }, { seq_item: '002', qtd_remessa: 8.0 }] }));
-    let it = await conf();
-    assert.deepEqual([it['001'].qtd_confirmada, it['002'].qtd_confirmada, it['001'].qtd_entregue], [4, 8, 0]);
-    await retorno('status_rem_3.json', ev(idPortal, 'REMESSA', 'OK', { ordem_sap: '779', documento: '813', itens: [{ seq_item: '001', qtd_remessa: 6 }] }));
-    assert.equal((await conf())['001'].qtd_confirmada, 10);
-    await retorno('status_rem_4.json', [ev(idPortal, 'REMESSA_ELIMINADA', 'OK', { ordem_sap: '779', documento: '812' }),
-      ev(idPortal, 'REMESSA_ELIMINADA', 'OK', { ordem_sap: '779', documento: '813' })]);
-    it = await conf();
-    assert.deepEqual([it['001'].qtd_confirmada, it['002'].qtd_confirmada], [100, null]);
+    const it = await conf();
+    assert.deepEqual([it['001'].qtd_confirmada, it['002'].qtd_confirmada], [0, null]);
   });
 
   test('ordem criada com bloqueio: a confirmação que vem na LIBERACAO substitui a da criação', async () => {
