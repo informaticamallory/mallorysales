@@ -868,6 +868,7 @@ function PedidosPage() {
             else save.mutate({ state, acao, solicitar });
           }}
           saving={save.isPending || salvandoLocal}
+          onCancelado={(id) => { setEditor(null); atualizarListas(id); }}
         />
       )}
     </AppLayout>
@@ -1390,7 +1391,11 @@ function MiniModal({ titulo, children, onClose, onConfirmar, desabilitado, aviso
 const inputCls = "w-full mt-1 px-4 py-3 rounded-md border border-slate-200 bg-white text-sm font-medium shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/60";
 const readOnlyCls = "w-full mt-1 px-4 py-3 rounded-md border border-slate-200 bg-slate-50/80 text-sm font-medium text-muted-foreground cursor-not-allowed";
 
-function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave, saving, pacote = null, pacoteBaixadoEm = null }: {
+// Situações em que o pedido ainda pode ser cancelado no CRM (espelha STATUS_CANCELAVEIS do backend).
+const STATUS_CANCELAVEIS = ["RASCUNHO", "AGUARDANDO_APROVACAO", "REPROVADO", "PENDENTE_TXT", "ERRO_SAP"];
+
+function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave, saving, pacote = null, pacoteBaixadoEm = null, onCancelado }: {
+  onCancelado?: (id: number) => void;
   state: EditorState;
   setState: (s: EditorState | null) => void;
   clientes: ClienteOption[] | null; // null = online: busca no servidor
@@ -1489,13 +1494,28 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
 
   const catalogo = useMemo(() => new Map((opcoes?.produtos ?? []).map((p) => [p.id, p])), [opcoes]);
 
+  // Sem grupo nem busca, a grade mostra os itens do pedido. A lista guarda os produtos que já tiveram quantidade
+  // enquanto o editor está aberto: zerar a quantidade não tira a linha no meio da digitação.
+  const [noPedido, setNoPedido] = useState<Set<number>>(() => new Set(Object.values(state.itens).filter((i) => parseNumero(i.quantidade) > 0).map((i) => Number(i.produto_id))));
+  useEffect(() => {
+    const novos = Object.values(itens).filter((i) => parseNumero(i.quantidade) > 0 && !noPedido.has(Number(i.produto_id)));
+    if (novos.length) setNoPedido((s) => new Set([...s, ...novos.map((i) => Number(i.produto_id))]));
+  }, [itens]); // eslint-disable-line react-hooks/exhaustive-deps
+  const qtdNoPedido = Object.values(itens).filter((i) => parseNumero(i.quantidade) > 0).length;
+  const [cancelando, setCancelando] = useState<string | null>(null);
+  const cancelar = useMutation({
+    mutationFn: () => pedidosApi.cancelar(state.id as number, (cancelando ?? "").trim()),
+    onSuccess: () => { toast.success("Pedido cancelado"); setCancelando(null); onCancelado?.(state.id as number); },
+    onError: (e: Error) => toast.error(e.message, { duration: 10000 }),
+  });
+  const podeCancelar = Boolean(state.id && !orcamento && !revisao && !state.offline && onCancelado && STATUS_CANCELAVEIS.includes(state.status ?? ""));
   const produtosVisiveis = useMemo(() => {
     const termo = codigoBusca.trim().toLowerCase();
     return (opcoes?.produtos ?? []).filter((produto) => {
       if (termo) return produto.descricao.toLowerCase().includes(termo) || String(produto.codigo_sap ?? "").toLowerCase().includes(termo);
-      return produto.grupo === grupo;
+      return grupo ? produto.grupo === grupo : noPedido.has(produto.id);
     });
-  }, [codigoBusca, grupo, opcoes]);
+  }, [codigoBusca, grupo, opcoes, noPedido]);
 
   function clienteLabel(cliente: ClienteOption) {
     const nome = cliente.razao_social ?? cliente.nome_fantasia ?? cliente.nome ?? "Cliente";
@@ -1534,7 +1554,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
     // Trocou o cliente: o local do frete volta a ser a Cidade/UF dele (pode ser editado depois).
     const localDoCliente = [cliente.cidade, cliente.uf].filter(Boolean).join("/").slice(0, 28);
     setState({ ...state, retornoRegras: null, pedido: { ...pedido, cliente_id: Number(cliente.id), ...(mudou || !pedido.local_frete ? { local_frete: localDoCliente } : {}) }, itens: mudou ? {} : itens });
-    if (mudou) setGrupo("");
+    if (mudou) { setGrupo(""); setNoPedido(new Set()); }
     setClienteBusca(clienteLabel(cliente));
     setClienteOpen(false);
   }
@@ -1929,7 +1949,7 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
                 <label><span className="text-sm font-medium text-muted-foreground">Grupo</span>
                   <select value={grupo} disabled={!opcoes} onChange={(e) => setGrupo(e.target.value)} className={inputCls}>
                     {!opcoes?.grupos.length && <option value="">{pedido.cliente_id ? (carregandoOpcoes ? "Carregando..." : "Nenhum grupo") : "Selecione o cliente"}</option>}
-                    {!!opcoes?.grupos.length && <option value="">Selecione um grupo</option>}
+                    {!!opcoes?.grupos.length && <option value="">{noPedido.size ? `Itens do pedido (${qtdNoPedido})` : "Selecione um grupo"}</option>}
                     {opcoes?.grupos.map((g) => <option key={g} value={g}>{g}</option>)}
                   </select>
                 </label>
@@ -2105,7 +2125,12 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
           )}
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-slate-100">
-            <button type="button" onClick={() => setState(null)} className="px-4 py-3 rounded-md border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">Fechar sem salvar</button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setState(null)} className="px-4 py-3 rounded-md border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">Fechar sem salvar</button>
+              {podeCancelar && (
+                <button type="button" onClick={() => setCancelando("")} className="px-4 py-3 rounded-md border border-rose-200 bg-white text-sm font-medium text-rose-700 shadow-sm hover:bg-rose-50"><i className="ri-close-circle-line mr-1" />Cancelar pedido</button>
+              )}
+            </div>
             <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
               {bloqueios.length > 0 && <span className="text-xs text-muted-foreground">{bloqueios[0]}</span>}
               <div className="text-xl font-semibold">Total: {fmtMoney(total)}</div>
@@ -2125,6 +2150,13 @@ function PedidoEditor({ state, setState, clientes: todosClientes, grupos, onSave
           </div>
         </form>
       </div>
+      {cancelando != null && (
+        <MiniModal titulo="Cancelar pedido" perigo rotuloConfirmar={cancelar.isPending ? "Cancelando..." : "Cancelar pedido"} onClose={() => setCancelando(null)}
+          onConfirmar={() => cancelar.mutate()} desabilitado={cancelando.trim().length < 3 || cancelar.isPending}
+          aviso={cancelando.trim().length < 3 ? "Informe o motivo (mínimo 3 caracteres)." : "Alterações não salvas no editor são descartadas."}>
+          <textarea autoFocus rows={3} value={cancelando} onChange={(e) => setCancelando(e.target.value)} className="w-full rounded-md border border-slate-200 p-2 text-sm" placeholder="Motivo do cancelamento" />
+        </MiniModal>
+      )}
     </div>
   );
 }
