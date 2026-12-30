@@ -263,7 +263,8 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
   });
 
   const opcoesClientes = useMemo(() => opcoes.polos.map((p) => ({
-    valor: String(p.id), rotulo: p.nome,
+    // Código SAP na frente do nome: a busca também acha o cliente pelo código.
+    valor: String(p.id), rotulo: p.codigo_sap ? `${p.codigo_sap} · ${p.nome}` : p.nome,
     detalhe: [p.razao_social !== p.nome ? p.razao_social : "", p.cnpj ?? "", p.cidade ? `${p.cidade}${p.uf ? `/${p.uf}` : ""}` : ""].filter(Boolean).join(" · ") || undefined,
   })), [opcoes.polos]);
   const opcoesProdutos = useMemo(() => opcoes.produtos.filter((p) => p.ativo || String(p.id) === produtoId)
@@ -303,14 +304,14 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
       </div>
       {tipo === "CLIENTE" ? (
         <div className="block"><span className={rotuloCls}>Cliente</span>
-          <CampoBusca classe={campo} rotuloAcessivel="cliente" valor={clienteId} onChange={setClienteId} placeholder="Digite nome, razão social, CNPJ ou cidade"
+          <CampoBusca classe={campo} rotuloAcessivel="cliente" valor={clienteId} onChange={setClienteId} placeholder="Digite código SAP, nome, razão social, CNPJ ou cidade"
             opcoes={opcoesClientes} />
           <span className="mt-1 block text-xs text-muted-foreground">Conta as vendas do cliente no período (pedidos que entram no realizado).</span>
         </div>
       ) : tipo === "CLIENTE_PRODUTO" ? (
         <>
           <div className="block"><span className={rotuloCls}>Cliente</span>
-            <CampoBusca classe={campo} rotuloAcessivel="cliente" valor={clienteId} onChange={setClienteId} placeholder="Digite nome, razão social, CNPJ ou cidade"
+            <CampoBusca classe={campo} rotuloAcessivel="cliente" valor={clienteId} onChange={setClienteId} placeholder="Digite código SAP, nome, razão social, CNPJ ou cidade"
               opcoes={opcoesClientes} />
           </div>
           <div className="block"><span className={rotuloCls}>Produto</span>

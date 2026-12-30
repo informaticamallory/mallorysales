@@ -14,7 +14,7 @@ export const ROTULO_FILTRO: Record<ChaveFiltro, string> = { grupo_id: "grupo", c
 export type OpcoesFiltros = {
   periodo_padrao: { de: string; ate: string };
   grupos: { id: number; nome: string }[];
-  polos: { id: number; nome: string; razao_social: string; cnpj: string | null; cidade: string | null; uf: string | null; grupo_id: number | null; vendedor_id: number | null }[];
+  polos: { id: number; codigo_sap: string | null; nome: string; razao_social: string; cnpj: string | null; cidade: string | null; uf: string | null; grupo_id: number | null; vendedor_id: number | null }[];
   produtos: { id: number; codigo: string | null; descricao: string; ativo: boolean }[];
   representantes: { id: number; nome: string; perfil: string; ativo: boolean }[];
   pode_filtrar_representante: boolean;

@@ -162,7 +162,7 @@ export async function opcoesFiltros(usuario) {
   const pool = getPool();
   const escopoC = filtroCarteiraClientes(usuario, 'c');
   const [polos] = await pool.query(
-    `SELECT c.id, c.razao_social, c.nome_fantasia, c.cnpj, c.cidade, c.uf, c.grupo_id, c.vendedor_id
+    `SELECT c.id, c.codigo_sap, c.razao_social, c.nome_fantasia, c.cnpj, c.cidade, c.uf, c.grupo_id, c.vendedor_id
        FROM clientes c ${escopoC.sql ? `WHERE ${escopoC.sql}` : ''}
       ORDER BY COALESCE(c.nome_fantasia, c.razao_social) LIMIT 10000`, escopoC.params);
   const [grupos] = await pool.query(
@@ -181,7 +181,7 @@ export async function opcoesFiltros(usuario) {
   return {
     periodo_padrao: periodoPadrao(),
     grupos,
-    polos: polos.map((p) => ({ id: p.id, nome: nomeCliente(p), razao_social: p.razao_social, cnpj: p.cnpj, cidade: p.cidade, uf: p.uf, grupo_id: p.grupo_id, vendedor_id: p.vendedor_id })),
+    polos: polos.map((p) => ({ id: p.id, codigo_sap: p.codigo_sap ?? null, nome: nomeCliente(p), razao_social: p.razao_social, cnpj: p.cnpj, cidade: p.cidade, uf: p.uf, grupo_id: p.grupo_id, vendedor_id: p.vendedor_id })),
     produtos: produtos.map((p) => ({ ...p, ativo: Boolean(p.ativo) })),
     representantes: representantes.map((r) => ({ id: r.id, nome: r.nome, perfil: r.perfil, ativo: Boolean(r.ativo) })),
     pode_filtrar_representante: podeFiltrarRepresentante(usuario),
