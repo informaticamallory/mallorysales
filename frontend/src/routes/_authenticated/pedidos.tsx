@@ -1055,7 +1055,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
   const ultimoEnvio = p.envios[0];
   const dados: [string, React.ReactNode][] = [
     [orc ? "Orçamento" : "Pedido", `${pedidoNumero(p)}`],
-    ["Cliente", <Link key="c" to={`/cliente/${p.cliente_id}`} className="text-primary-700 underline">{p.cliente?.razao_social ?? p.cliente_nome ?? "—"}</Link>],
+    ["Cliente", <Link key="c" to={`/cliente/${p.cliente_id}`} search={{ pedido: p.id } as never} className="text-primary-700 underline">{p.cliente?.razao_social ?? p.cliente_nome ?? "—"}</Link>],
     ["Cliente / Grupo", `${p.cliente?.nome_fantasia || p.cliente?.razao_social || "—"}${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).length ? ` (${[p.cliente?.cidade, p.cliente?.uf].filter(Boolean).join("/")})` : ""} · ${p.cliente?.grupo_nome ? `Grupo ${p.cliente.grupo_nome}` : "sem grupo"}`],
     ["Situação no CRM", status.label],
     ["Número SAP", p.numero_sap ?? "—"],
@@ -1108,7 +1108,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
             </div>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-            <Link to={`/cliente/${p.cliente_id}`} className="font-medium text-slate-700 hover:underline">{p.cliente?.razao_social ?? p.cliente_nome ?? "—"}</Link>
+            <Link to={`/cliente/${p.cliente_id}`} search={{ pedido: p.id } as never} className="font-medium text-slate-700 hover:underline">{p.cliente?.razao_social ?? p.cliente_nome ?? "—"}</Link>
             {p.numero_sap && <><span>·</span><span>Ordem SAP <strong className="font-semibold text-slate-700">{p.numero_sap}</strong></span></>}
             {representante && <><span>·</span><span className="font-medium text-slate-600">{representante}</span></>}
           </div>

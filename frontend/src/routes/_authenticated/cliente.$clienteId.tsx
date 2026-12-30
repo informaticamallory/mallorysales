@@ -26,6 +26,7 @@ const ABAS = [
 
 function FichaClientePage() {
   const { clienteId } = useParams({ strict: false }) as { clienteId: string };
+  const pedidoOrigem = Number(typeof window === "undefined" ? 0 : new URLSearchParams(window.location.search).get("pedido") ?? 0) || null;
   const { data, isLoading, error } = useQuery({
     queryKey: ["ficha", clienteId],
     queryFn: () => crmApi.ficha(clienteId),
@@ -72,7 +73,10 @@ function FichaClientePage() {
   return (
     <AppLayout title="Ficha do cliente">
       <div className="space-y-4">
-        <Link to="/carteira" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><i className="ri-arrow-left-line" /> Carteira</Link>
+        {/* Vindo de um pedido (?pedido=ID), o voltar reabre esse pedido; senão, volta à carteira. */}
+        {pedidoOrigem
+          ? <Link to="/pedidos" search={{ ver: pedidoOrigem } as never} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><i className="ri-arrow-left-line" /> Voltar ao pedido</Link>
+          : <Link to="/carteira" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><i className="ri-arrow-left-line" /> Carteira</Link>}
 
         <section className="rounded-lg border border-slate-200 bg-card p-4 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
