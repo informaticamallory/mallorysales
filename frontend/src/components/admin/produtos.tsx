@@ -11,14 +11,22 @@ import { API_URL } from "@/lib/offline/conexao";
 import { BotaoNovo, Busca, Cabecalho, campo, ErroLinha, IconeAcao, rotulo, Selo, Tabela, td, th, useHistorico } from "./comum";
 
 type Form = { id?: number; codigo: string; descricao: string; unidade: string; categoria: string; ncm_codigo: string; ativo: boolean; m: Partial<Record<CampoMedida, string>>;
+  pvp: string; custo: string;
   // Imagem (opcional): a atual vem do cadastro; a nova fica no formulário e só é enviada ao salvar.
   imagem_url?: string | null; imagemNova?: { nome: string; base64: string; previa: string } | null; removerImagem?: boolean };
 
-const vazio: Form = { codigo: "", descricao: "", unidade: "UN", categoria: "", ncm_codigo: "", ativo: true, m: {} };
+const vazio: Form = { codigo: "", descricao: "", unidade: "UN", categoria: "", ncm_codigo: "", ativo: true, m: {}, pvp: "", custo: "" };
+// Valor em reais digitado (189,90 · 1.234,56 · 189.90) → número; "" = não informado; NaN = inválido.
+const reais = (t: string) => {
+  const s = t.trim().replace(/^R\$\s*/, "").replace(/\s/g, "");
+  if (!s) return null;
+  return Number(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s);
+};
+const fmtReais = (v: number | null | undefined) => (v == null ? "" : v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const fmtNum = (v: unknown) => (v == null || v === "" ? "" : String(v).replace(".", ","));
 const formDoProduto = (p: Produto): Form => ({
   id: p.id, codigo: p.codigo ?? "", descricao: p.descricao, unidade: p.unidade ?? "", categoria: p.categoria ?? "", ncm_codigo: p.ncm_codigo ?? "", ativo: p.ativo,
-  imagem_url: p.imagem_url ?? null,
+  imagem_url: p.imagem_url ?? null, pvp: fmtReais(p.pvp), custo: fmtReais(p.custo_standard),
   m: Object.fromEntries(CAMPOS_MEDIDAS.map((x) => [x.c, x.tipo === "numero" ? fmtNum(p[x.c]) : p[x.c] == null ? "" : String(p[x.c])])),
 });
 const COLUNAS_PLANILHA = "Cód. SAP · Produto · Cód. Grupo · Grupo de Mercadorias · Centro · UM Produto · Linha de Produtos · Família de Produtos · Curva ABC · "
@@ -50,6 +58,7 @@ export function AbaProdutos() {
       const r = await adminApi.salvarProduto(f.id ?? null, {
         codigo: f.codigo, descricao: f.descricao, unidade: f.unidade, categoria: f.categoria, ncm_codigo: f.ncm_codigo, ativo: f.ativo,
         ...Object.fromEntries(CAMPOS_MEDIDAS.map((x) => [x.c, f.m[x.c] ?? ""])),
+        pvp: reais(f.pvp), custo_standard: reais(f.custo),
       });
       // A imagem vai depois do produto (o produto novo só tem id depois de salvo).
       try {
@@ -139,8 +148,9 @@ export function AbaProdutos() {
   );
 }
 
-const ABAS_PRODUTO: { chave: "geral" | Exclude<GrupoMedida, "geral">; label: string }[] = [
+const ABAS_PRODUTO: { chave: "geral" | Exclude<GrupoMedida, "geral"> | "valores"; label: string }[] = [
   { chave: "geral", label: "Geral" }, { chave: "individual", label: "Caixa individual" }, { chave: "master", label: "Caixa master" },
+  { chave: "valores", label: "Preço e custo" },
 ];
 
 // Códigos de barras (13/14 dígitos) ocupam duas colunas para o número aparecer inteiro.
@@ -175,14 +185,15 @@ function ProdutoModal({ form, setForm, salvando, erro, onSalvar }: { form: Form;
   const ncmEscolhido = ncms?.ncm.find((n) => n.codigo === digitos);
   const faltando = !form.codigo.trim() ? "Informe o código." : !form.descricao.trim() ? "Informe a descrição."
     : digitos && digitos.length !== 8 ? "O NCM tem 8 dígitos." : digitos && ncms && !ncmEscolhido ? "NCM não cadastrado: cadastre-o antes na aba NCM e IPI."
-    : numeroRuim ? `${numeroRuim.rotulo} (${ABAS_PRODUTO.find((a) => a.chave === numeroRuim.grupo)?.label}): número inválido.` : null;
+    : numeroRuim ? `${numeroRuim.rotulo} (${ABAS_PRODUTO.find((a) => a.chave === numeroRuim.grupo)?.label}): número inválido.`
+    : [["PVP", form.pvp], ["Custo standard", form.custo]].map(([r, v]) => { const n = reais(v); return n != null && !(n >= 0 && Math.round(n * 100) / 100 === n) ? `${r} (Preço e custo): valor inválido (use até 2 casas, ex.: 189,90).` : null; }).find(Boolean) ?? null;
   return (
     <Modal titulo={form.id ? "Editar produto" : "Novo produto"} subtitulo={form.id ? form.descricao : undefined} onClose={() => setForm(null)} aviso={erro}
       rodape={<>
         <Botao onClick={() => setForm(null)}>Cancelar</Botao>
         <Botao primario disabled={salvando || Boolean(faltando)} onClick={onSalvar}>{salvando ? "Salvando..." : "Salvar"}</Botao>
       </>}>
-      <div className="mb-4 grid grid-cols-3 gap-1 rounded-full border border-border bg-muted p-1" role="tablist">
+      <div className="mb-4 grid grid-cols-2 gap-1 rounded-2xl sm:grid-cols-4 sm:rounded-full border border-border bg-muted p-1" role="tablist">
         {ABAS_PRODUTO.map((a) => (
           <button key={a.chave} type="button" role="tab" aria-selected={aba === a.chave} onClick={() => setAba(a.chave)}
             className={`truncate rounded-full px-2 py-1.5 text-[13px] ${aba === a.chave ? "bg-card font-semibold text-primary-700 shadow-sm" : "text-muted-foreground"}`}>{a.label}</button>
@@ -190,6 +201,22 @@ function ProdutoModal({ form, setForm, salvando, erro, onSalvar }: { form: Form;
       </div>
       {aba === "individual" && <CamposMedida grupo="individual" form={form} set={set} />}
       {aba === "master" && <CamposMedida grupo="master" form={form} set={set} />}
+      {aba === "valores" && (
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block"><span className={rotulo}>PVP (R$)</span>
+              <input className={campo} inputMode="decimal" placeholder="0,00" value={form.pvp} onChange={(e) => set({ pvp: e.target.value })} />
+              <span className="mt-1 block text-xs text-muted-foreground">Preço de venda ao público sugerido.</span></label>
+            <label className="block"><span className={rotulo}>Custo standard (R$)</span>
+              <input className={campo} inputMode="decimal" placeholder="0,00" value={form.custo} onChange={(e) => set({ custo: e.target.value })} />
+              <span className="mt-1 block text-xs text-muted-foreground">Por unidade{form.unidade ? ` (${form.unidade})` : ""}.</span></label>
+          </div>
+          <p className="flex gap-2 rounded-md border border-border px-3 py-2 text-xs text-muted-foreground">
+            <i className="ri-lock-line text-sm" aria-hidden />
+            Visível só para o Admin. O custo será usado no cálculo da margem comercial (ainda não calculada). Alterações ficam no histórico do produto.
+          </p>
+        </div>
+      )}
       {aba !== "geral" && faltando && <p className="mt-3 text-xs text-muted-foreground">{faltando}</p>}
       <div className={`grid gap-3 sm:grid-cols-2 ${aba === "geral" ? "" : "hidden"}`}>
         <label className="block"><span className={rotulo}>Código *</span>

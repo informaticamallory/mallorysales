@@ -349,3 +349,29 @@ describe('Correções do reteste (agente de testes)', () => {
     assert.match(r.data.message, /P999 - Fora da Tabela/);
   });
 });
+
+describe('Produto: PVP e custo standard (2026-12-30)', () => {
+  test('Admin grava PVP e custo; histórico registra; valor inválido → 400; outro campo não apaga', async () => {
+    const r = await req('PATCH', `/api/admin/produtos/${ids.p1}`, 'adm', { pvp: '189.9', custo_standard: 72.35 });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.produto.pvp, 189.9);
+    assert.equal(r.data.produto.custo_standard, 72.35);
+    const ev = (await req('GET', `/api/admin/historico/produto/${ids.p1}`, 'adm')).data.eventos[0];
+    assert.equal(Number(ev.depois.custo_standard), 72.35);
+    assert.equal((await req('PATCH', `/api/admin/produtos/${ids.p1}`, 'adm', { custo_standard: -1 })).status, 400);
+    assert.equal((await req('PATCH', `/api/admin/produtos/${ids.p1}`, 'adm', { pvp: 1.234 })).status, 400);
+    const d = await req('PATCH', `/api/admin/produtos/${ids.p1}`, 'adm', { categoria: 'INFO2' });
+    assert.equal(d.data.produto.custo_standard, 72.35);
+    const limpo = await req('PATCH', `/api/admin/produtos/${ids.p1}`, 'adm', { pvp: null });
+    assert.equal(limpo.data.produto.pvp, null);
+  });
+
+  test('custo e PVP não saem para Comercial e Representante (Entrada de Pedidos) e o cadastro segue 403', async () => {
+    for (const quem of ['rep_a', 'com']) {
+      const r = await req('GET', `/api/comercial/opcoes-pedido?cliente_id=${ids.cliA1}`, quem);
+      assert.equal(r.status, 200);
+      assert.ok(!JSON.stringify(r.data).includes('custo_standard'), quem);
+      assert.equal((await req('PATCH', `/api/admin/produtos/${ids.p1}`, quem, { custo_standard: 1 })).status, 403);
+    }
+  });
+});

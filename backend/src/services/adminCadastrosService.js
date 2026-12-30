@@ -458,6 +458,9 @@ function produtoSaida(r) {
     imagem_url: r.imagem_url ?? null,
     ativo: Boolean(r.ativo),
     ...Object.fromEntries(CAMPOS_MEDIDAS.map((m) => [m.c, saidaMedida(m, r[m.c])])),
+    // PVP e custo standard (aba "Preço e custo"): só nesta saída do cadastro do Admin; nenhuma outra tela os lê.
+    pvp: r.pvp == null ? null : Number(r.pvp),
+    custo_standard: r.custo_standard == null ? null : Number(r.custo_standard),
     tabelas: r.tabelas == null ? undefined : Number(r.tabelas),
     atualizado_em: r.atualizado_em,
   };
@@ -507,6 +510,8 @@ export async function dadosProduto(conn, body, { criando }) {
     if (row.ncm_codigo) await ncmExistente(conn, row.ncm_codigo);
   }
   if (body.ativo !== undefined || criando) row.ativo = booleano(body.ativo, true) ? 1 : 0;
+  if (body.pvp !== undefined) row.pvp = numero(body.pvp, 'o PVP', { max: 999999999, obrigatorio: false });
+  if (body.custo_standard !== undefined) row.custo_standard = numero(body.custo_standard, 'o custo standard', { max: 999999999, obrigatorio: false });
   for (const m of CAMPOS_MEDIDAS) {
     try {
       const v = valorMedida(m, body[m.c]);
@@ -521,6 +526,7 @@ export async function dadosProduto(conn, body, { criando }) {
 // Números comparados pelo valor (o banco devolve DECIMAL como "0.6800").
 const MEDIDA_POR_COLUNA = new Map(CAMPOS_MEDIDAS.map((m) => [m.c, m]));
 export function igualCampoProduto(c, novo, atual) {
+  if (c === 'pvp' || c === 'custo_standard') return (novo == null ? null : Number(novo)) === (atual == null ? null : Number(atual));
   const m = MEDIDA_POR_COLUNA.get(c);
   return m ? igualMedida(m, novo, atual) : String(novo ?? '') === String(atual ?? '');
 }

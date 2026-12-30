@@ -81,6 +81,8 @@ export type Produto = {
   ncm_descricao: string | null;
   imagem_url?: string | null;
   ativo: boolean;
+  pvp?: number | null;
+  custo_standard?: number | null;
   tabelas?: number;
 } & Partial<Record<CampoMedida, string | number | null>>;
 
