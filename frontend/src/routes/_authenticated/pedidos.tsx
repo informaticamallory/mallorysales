@@ -5,6 +5,7 @@ import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/clien
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
 import { aliquotaCbsIbs, aliquotaIpi, calcularImpostos, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
+import { BotaoColunasCarteira, PuxadorLargura, useColunasCarteira } from "@/components/carteira-colunas";
 import { AlertaAnaliseSap, FluxoDocumentosSap, itemSap, ResumoSap, TimelineUnificada } from "@/components/acompanhamento-sap";
 import { ETAPAS_ORCAMENTO, fmtMoney, fmtDate, getPedidoStatus, hojeLocal, situacaoDoPedido } from "@/lib/format";
 import {
@@ -187,6 +188,8 @@ function PedidosPage() {
   const [linhaAberta, setLinhaAberta] = useState<number | null>(null);
   // Menu ⋮ da linha (posição fixa na tela, para não ser cortado pela rolagem da tabela).
   const [menu, setMenu] = useState<{ p: Pedido; x: number; y: number } | null>(null);
+  const cols = useColunasCarteira();
+  const [arrastoCol, setArrastoCol] = useState<string | null>(null);
   // Botões de ação de um pedido: só ícones na coluna Ações (telas largas); com texto ao abrir pelo toque.
   function acoesDoPedido(p: Pedido, rotulo: boolean) {
     const status = String(p.status).toUpperCase();
@@ -643,7 +646,10 @@ function PedidosPage() {
                   </button>
                 )}
               </div>
-              <p className="flex items-center gap-1.5 text-[11px] text-slate-400"><i className="ri-information-line text-sm" aria-hidden />Clique em uma linha para abrir a Árvore de Documentos SAP</p>
+              <div className="flex items-center gap-3">
+                <p className="hidden items-center gap-1.5 text-[11px] text-slate-400 xl:flex"><i className="ri-information-line text-sm" aria-hidden />Clique em uma linha para abrir a Árvore de Documentos SAP</p>
+                <div className="hidden md:block"><BotaoColunasCarteira ctl={cols} /></div>
+              </div>
             </div>
           </div>
 
@@ -693,21 +699,28 @@ function PedidosPage() {
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <th className="whitespace-nowrap px-4 py-3.5">Nº / SAP</th>
-                  <th className="min-w-[240px] px-4 py-3.5">Cliente</th>
-                  <th className="hidden px-4 py-3.5 lg:table-cell">Representante</th>
-                  <th className="px-4 py-3.5">Data</th>
-                  <th className="px-4 py-3.5">Status global</th>
-                  <th className="min-w-[190px] px-4 py-3.5">Progresso (entrega / fatura)</th>
-                  <th className="px-4 py-3.5 text-right">Valor s/ impostos</th>
-                  <th className="px-4 py-3.5 text-right" title="Estimativa do portal (CBS/IBS, ICMS e IPI cadastrados); o valor final é o da NF-e do SAP">Valor c/ impostos</th>
+                  {cols.colunas.map((c) => {
+                    const w = cols.largura(c.chave);
+                    return (
+                      <th key={c.chave} title={c.dica} draggable
+                        onDragStart={(e) => { setArrastoCol(c.chave); e.dataTransfer.effectAllowed = "move"; }}
+                        onDragOver={(e) => { if (arrastoCol) { e.preventDefault(); if (arrastoCol !== c.chave) cols.mover(arrastoCol, c.chave); } }}
+                        onDragEnd={() => setArrastoCol(null)}
+                        style={w ? { width: w, minWidth: w, maxWidth: w } : undefined}
+                        className={`relative cursor-grab select-none px-4 py-3.5 ${c.direita ? "text-right" : ""} ${arrastoCol === c.chave ? "bg-primary/10 text-primary" : ""} ${!w && c.chave === "cliente" ? "min-w-[240px]" : !w && c.chave === "progresso" ? "min-w-[190px]" : "whitespace-nowrap"}`}>
+                        {c.rotulo}
+                        <PuxadorLargura chave={c.chave} ctl={cols} />
+                      </th>
+                    );
+                  })}
                   <th className="px-4 py-3.5 text-center">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {semConexaoLista && !lista0 && <tr><td colSpan={9} className="py-12 text-center text-muted-foreground"><i className="ri-wifi-off-line mr-1" />Sem conexão — exibindo só os pedidos do aparelho.</td></tr>}
-                {!semConexaoLista && isLoading && <tr><td colSpan={9} className="py-12 text-center text-muted-foreground">Carregando...</td></tr>}
-                {!semConexaoLista && erroLista && <tr><td colSpan={9} className="py-12 text-center text-rose-600">{(erroLista as Error).message}</td></tr>}
-                {!isLoading && !erroLista && lista.length === 0 && <tr><td colSpan={9} className="py-12 text-center text-muted-foreground">Nenhum registro neste filtro.</td></tr>}
+                {semConexaoLista && !lista0 && <tr><td colSpan={cols.colunas.length + 2} className="py-12 text-center text-muted-foreground"><i className="ri-wifi-off-line mr-1" />Sem conexão — exibindo só os pedidos do aparelho.</td></tr>}
+                {!semConexaoLista && isLoading && <tr><td colSpan={cols.colunas.length + 2} className="py-12 text-center text-muted-foreground">Carregando...</td></tr>}
+                {!semConexaoLista && erroLista && <tr><td colSpan={cols.colunas.length + 2} className="py-12 text-center text-rose-600">{(erroLista as Error).message}</td></tr>}
+                {!isLoading && !erroLista && lista.length === 0 && <tr><td colSpan={cols.colunas.length + 2} className="py-12 text-center text-muted-foreground">Nenhum registro neste filtro.</td></tr>}
                 {lista.map((p) => {
                   const status = String(p.status).toUpperCase();
                   const incerto = p.envio_status === "INCERTO" || p.envio_status === "PREPARANDO";
@@ -720,24 +733,55 @@ function PedidosPage() {
                         {p.pedido_orcamento ? <span className="mt-0.5 inline-block rounded-full bg-violet-100 px-2 py-0.5 text-[11px] text-violet-700">Orçamento</span> : null}
                         {p.numero_sap && <span className="block whitespace-nowrap text-xs text-slate-500">SAP {p.numero_sap}</span>}
                       </td>
-                      <td className="px-4 py-4 align-middle">
-                        <span className="block font-semibold text-slate-800">{p.cliente_codigo_sap && <span className="font-medium text-slate-500">{p.cliente_codigo_sap} · </span>}{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</span>
-                        {local && <span className="block text-xs text-slate-500">{local}</span>}
-                      </td>
-                      <td className="hidden px-4 py-4 align-middle text-slate-600 lg:table-cell">{p.vendedor_nome ?? p.vendedor ?? "—"}</td>
-                      <td className="whitespace-nowrap px-4 py-4 align-middle text-slate-600">{fmtDate(String(p.created_at ?? "").slice(0, 10))}</td>
-                      <td className="px-4 py-4 align-middle">
-                        {situacaoNaLista(p)}
-                        {incerto && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800" title="Envio aguardando conferência do administrador">envio incerto</span>}
-                        {status === "ERRO_SAP" && p.erro_mensagem && <span className="mt-1 block max-w-xs truncate text-xs text-rose-700" title={p.erro_mensagem}>{p.erro_mensagem}</span>}
-                      </td>
-                      <td className="px-4 py-4 align-middle"><ProgressoSap p={p} /></td>
-                      <td className="whitespace-nowrap px-4 py-4 text-right align-middle font-bold text-slate-900">{fmtMoney(p.total)}</td>
-                      <td className="whitespace-nowrap px-4 py-4 text-right align-middle" title="Estimativa do portal; o valor final é o da NF-e do SAP">
-                        {p.total_com_impostos != null
-                          ? <><span className="block font-bold text-slate-900">{fmtMoney(p.total_com_impostos)}</span><span className="block text-[10px] font-normal text-slate-400">estimado</span></>
-                          : <span className="text-xs text-slate-400" title="Sem alíquota de CBS/IBS cadastrada para a data de faturamento">—</span>}
-                      </td>
+                      {cols.colunas.map((c) => {
+                        const w = cols.largura(c.chave);
+                        const cls = `px-4 py-4 align-middle ${w ? "overflow-hidden text-ellipsis" : ""}`;
+                        const estilo = w ? { maxWidth: w } : undefined;
+                        const texto = (v: React.ReactNode, extra = "") => <td key={c.chave} style={estilo} className={`${cls} whitespace-nowrap text-slate-600 ${c.direita ? "text-right" : ""} ${extra}`}>{v || "—"}</td>;
+                        const data = (v: string | null | undefined) => texto(v ? fmtDate(String(v).slice(0, 10)) : "");
+                        switch (c.chave) {
+                          case "cliente": return (
+                            <td key={c.chave} style={estilo} className={cls}>
+                              <span className="block font-semibold text-slate-800">{p.cliente_codigo_sap && <span className="font-medium text-slate-500">{p.cliente_codigo_sap} · </span>}{p.cliente_nome ?? clienteById(p.cliente_id)?.razao_social ?? "—"}</span>
+                              {local && <span className="block text-xs text-slate-500">{local}</span>}
+                            </td>
+                          );
+                          case "representante": return <td key={c.chave} style={estilo} className={`${cls} text-slate-600`}>{p.vendedor_nome ?? p.vendedor ?? "—"}</td>;
+                          case "data": return data(p.created_at);
+                          case "status": return (
+                            <td key={c.chave} style={estilo} className={cls}>
+                              {situacaoNaLista(p)}
+                              {incerto && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800" title="Envio aguardando conferência do administrador">envio incerto</span>}
+                              {status === "ERRO_SAP" && p.erro_mensagem && <span className="mt-1 block max-w-xs truncate text-xs text-rose-700" title={p.erro_mensagem}>{p.erro_mensagem}</span>}
+                            </td>
+                          );
+                          case "progresso": return <td key={c.chave} style={estilo} className={cls}><ProgressoSap p={p} /></td>;
+                          case "valor": return texto(fmtMoney(p.total), "font-bold text-slate-900");
+                          case "valor_impostos": return (
+                            <td key={c.chave} style={estilo} className={`${cls} whitespace-nowrap text-right`} title="Estimativa do portal; o valor final é o da NF-e do SAP">
+                              {p.total_com_impostos != null
+                                ? <><span className="block font-bold text-slate-900">{fmtMoney(p.total_com_impostos)}</span><span className="block text-[10px] font-normal text-slate-400">estimado</span></>
+                                : <span className="text-xs text-slate-400" title="Sem alíquota de CBS/IBS cadastrada para a data de faturamento">—</span>}
+                            </td>
+                          );
+                          case "tipo_pedido": return texto(p.tipo_pedido);
+                          case "data_entrega": return data(p.data_entrega);
+                          case "id_portal": return texto(p.referencia_sap, "font-mono text-xs");
+                          case "ordem_sap": return texto(p.numero_sap);
+                          case "condicao": return texto(p.condicao_pagamento);
+                          case "frete": return texto([p.tipo_frete, p.local_frete].filter(Boolean).join(" · "));
+                          case "tabela": return texto(p.tabela_preco);
+                          case "data_faturamento": return data(p.data_faturamento);
+                          case "data_pedido_cliente": return data(p.data_pedido_cliente);
+                          case "grupo": return texto(p.grupo_nome);
+                          case "cidade": return texto([p.cliente_cidade, p.cliente_uf].filter(Boolean).join("/"));
+                          case "valor_faturado": return texto(p.valor_faturado_sap != null && Number(p.valor_faturado_sap) > 0 ? fmtMoney(Number(p.valor_faturado_sap)) : "");
+                          case "validade": return data(p.pedido_orcamento ? p.validade_orcamento : null);
+                          case "enviado_em": return texto(p.enviado_sap_em ? dataHoraBr(p.enviado_sap_em) : "");
+                          case "versao": return texto(p.versao ? `v${p.versao}` : "");
+                          default: return <td key={c.chave} />;
+                        }
+                      })}
                       <td className="px-4 py-4 align-middle">
                         <div className="flex items-center justify-center gap-1">
                           <button type="button" onClick={(e) => { e.stopPropagation(); setViewId(p.id); }} title={temFluxo ? "Abrir o fluxo de documentos" : "Abrir"}

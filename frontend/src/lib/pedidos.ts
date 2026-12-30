@@ -81,6 +81,7 @@ export type Pedido = {
   pct_faturado_sap?: number | string | null;
   total_com_impostos?: number | null;
   cliente_codigo_sap?: string | null;
+  enviado_sap_em?: string | null;
   created_at: string;
 };
 
