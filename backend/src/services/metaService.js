@@ -318,17 +318,19 @@ async function registrarEvento(conn, usuario, metaId, acao, antes, depois) {
     [metaId, usuario.id, acao, antes ? JSON.stringify(antes) : null, depois ? JSON.stringify(depois) : null]);
 }
 
+async function inserirMeta(conn, usuario, body) {
+  const row = await dadosMeta(conn, usuario, body ?? {});
+  await semDuplicada(conn, row);
+  const [r] = await conn.query(
+    `INSERT INTO metas (${CAMPOS.join(', ')}, ativo, criado_por, atualizado_por) VALUES (${CAMPOS.map(() => '?').join(', ')}, 1, ?, ?)`,
+    [...CAMPOS.map((c) => row[c]), usuario.id, usuario.id]).catch((e) => { throw duplicada(e); });
+  await registrarEvento(conn, usuario, r.insertId, 'CRIADA', null, row);
+  return r.insertId;
+}
+
 export async function criarMeta(usuario, body) {
   exigirGestor(usuario);
-  const id = await withTransaction(async (conn) => {
-    const row = await dadosMeta(conn, usuario, body ?? {});
-    await semDuplicada(conn, row);
-    const [r] = await conn.query(
-      `INSERT INTO metas (${CAMPOS.join(', ')}, ativo, criado_por, atualizado_por) VALUES (${CAMPOS.map(() => '?').join(', ')}, 1, ?, ?)`,
-      [...CAMPOS.map((c) => row[c]), usuario.id, usuario.id]).catch((e) => { throw duplicada(e); });
-    await registrarEvento(conn, usuario, r.insertId, 'CRIADA', null, row);
-    return r.insertId;
-  });
+  const id = await withTransaction((conn) => inserirMeta(conn, usuario, body));
   return obterMeta(usuario, id);
 }
 
@@ -337,7 +339,12 @@ const normalizar = (campo, v) => (v == null ? null : NUMERICOS.has(campo) ? Numb
 
 export async function alterarMeta(usuario, metaId, body) {
   exigirGestor(usuario);
-  const id = await withTransaction(async (conn) => {
+  const id = await withTransaction((conn) => atualizarMeta(conn, usuario, metaId, body));
+  return obterMeta(usuario, id);
+}
+
+async function atualizarMeta(conn, usuario, metaId, body, info = {}) {
+  {
     const atual = await metaVisivel(conn, usuario, metaId, { paraAtualizar: true });
     const b = body ?? {};
     if (b.tipo !== undefined && texto(b.tipo).toUpperCase() !== atual.tipo) throw badRequest('O tipo da meta não pode ser alterado. Desative esta e crie outra.');
@@ -353,6 +360,7 @@ export async function alterarMeta(usuario, metaId, body) {
     if (ativo) await semDuplicada(conn, row, atual.id);
     const mudou = CAMPOS.filter((c) => normalizar(c, row[c]) !== normalizar(c, base[c]));
     if (!mudou.length && ativo === Number(atual.ativo)) return atual.id;
+    info.mudou = true;
     await conn.query(
       `UPDATE metas SET ${CAMPOS.map((c) => `\`${c}\` = ?`).join(', ')}, ativo = ?, atualizado_por = ? WHERE id = ?`,
       [...CAMPOS.map((c) => row[c]), ativo, usuario.id, atual.id]).catch((e) => { throw duplicada(e); });
@@ -361,20 +369,95 @@ export async function alterarMeta(usuario, metaId, body) {
     if (ativo !== Number(atual.ativo)) { antes.ativo = Number(atual.ativo); depois.ativo = ativo; }
     await registrarEvento(conn, usuario, atual.id, ativo === Number(atual.ativo) ? 'ALTERADA' : (ativo ? 'REATIVADA' : 'DESATIVADA'), antes, depois);
     return atual.id;
-  });
-  return obterMeta(usuario, id);
+  }
+}
+
+async function inativarMeta(conn, usuario, metaId) {
+  const atual = await metaVisivel(conn, usuario, metaId, { paraAtualizar: true });
+  // Comercial só desativa meta que ele mesmo poderia cadastrar (a visibilidade já usa a mesma carteira/equipe).
+  if (atual.ativo) {
+    await conn.query('UPDATE metas SET ativo = 0, atualizado_por = ? WHERE id = ?', [usuario.id, atual.id]);
+    await registrarEvento(conn, usuario, atual.id, 'DESATIVADA', { ativo: 1 }, { ativo: 0 });
+  }
+  return atual;
 }
 
 export async function desativarMeta(usuario, metaId) {
   exigirGestor(usuario);
-  const id = await withTransaction(async (conn) => {
-    const atual = await metaVisivel(conn, usuario, metaId, { paraAtualizar: true });
-    // Comercial só desativa meta que ele mesmo poderia cadastrar (a visibilidade já usa a mesma carteira/equipe).
-    if (atual.ativo) {
-      await conn.query('UPDATE metas SET ativo = 0, atualizado_por = ? WHERE id = ?', [usuario.id, atual.id]);
-      await registrarEvento(conn, usuario, atual.id, 'DESATIVADA', { ativo: 1 }, { ativo: 0 });
-    }
-    return atual.id;
-  });
+  const id = await withTransaction(async (conn) => (await inativarMeta(conn, usuario, metaId)).id);
   return obterMeta(usuario, id);
+}
+
+// ─── Lote (cadastro em lote, 2026-12-30) ────────────────────────────────────
+// Um lote = metas com o mesmo alvo principal (cliente, ou representante nas metas de produto), período e nome. Não há
+// coluna de lote: a tela agrupa por essa chave. Body:
+//   { tipo, nome, cliente_id | vendedor_id, data_inicio, data_fim, observacao,
+//     itens: [{ id?, produto_id, meta_quantidade, meta_valor, meta_margem_pct }],   ← CLIENTE_PRODUTO / PRODUTO
+//     meta_cliente: { id?, meta_quantidade, meta_valor, meta_margem_pct } | null,    ← CLIENTE e (opcional) CLIENTE_PRODUTO
+//     remover_ids: [id] }                                                            ← edição: metas tiradas do lote
+// Tudo numa transação: um erro em qualquer item desfaz o lote inteiro. Metas tiradas do lote são desativadas (não
+// apagadas). Metas já existentes (id) precisam ser do mesmo usuário-escopo e do tipo certo.
+const MAX_ITENS_LOTE = 500;
+
+export async function salvarLote(usuario, body) {
+  exigirGestor(usuario);
+  const b = body ?? {};
+  const tipo = texto(b.tipo).toUpperCase();
+  if (!TIPOS.includes(tipo)) throw badRequest('Informe o tipo da meta: CLIENTE, CLIENTE_PRODUTO ou PRODUTO.');
+  const itens = Array.isArray(b.itens) ? b.itens : [];
+  const remover = (Array.isArray(b.remover_ids) ? b.remover_ids : []).map((v) => idOpcional(v, 'Meta'));
+  const metaCliente = b.meta_cliente && typeof b.meta_cliente === 'object' ? b.meta_cliente : null;
+  if (tipo === 'CLIENTE' && itens.length) throw badRequest('Meta de cliente não leva produtos. Use o tipo Cliente / produto.');
+  if (tipo === 'PRODUTO' && metaCliente) throw badRequest('Meta de produto do representante não leva meta de cliente.');
+  if (tipo === 'CLIENTE' && !metaCliente) throw badRequest('Informe os objetivos da meta do cliente.');
+  if (tipo !== 'CLIENTE' && !itens.length) throw badRequest('Adicione pelo menos um produto ao lote.');
+  if (itens.length > MAX_ITENS_LOTE) throw badRequest(`O lote aceita no máximo ${MAX_ITENS_LOTE} produtos.`);
+  const produtos = itens.map((i) => Number(i?.produto_id));
+  const repetido = produtos.find((p, k) => produtos.indexOf(p) !== k);
+  if (repetido) throw badRequest('O mesmo produto aparece duas vezes no lote.');
+
+  const comum = {
+    tipo, nome: b.nome, data_inicio: b.data_inicio, data_fim: b.data_fim, observacao: b.observacao,
+    cliente_id: tipo === 'PRODUTO' ? null : b.cliente_id, vendedor_id: tipo === 'PRODUTO' ? b.vendedor_id : null,
+  };
+  const objetivos = (o) => ({ meta_quantidade: o.meta_quantidade, meta_valor: o.meta_valor, meta_margem_pct: o.meta_margem_pct });
+  const resultado = await withTransaction(async (conn) => {
+    const r = { criadas: 0, alteradas: 0, desativadas: 0, ids: [] };
+    // Desativa primeiro: um produto tirado e incluído de novo não conflita com ele mesmo.
+    for (const id of remover) {
+      const m = await inativarMeta(conn, usuario, id);
+      if (m.ativo) r.desativadas += 1;
+    }
+    const conflitos = [];
+    const gravar = async (id, dados, rotulo) => {
+      try {
+        if (id) {
+          const atual = await metaVisivel(conn, usuario, id);
+          if (atual.tipo !== dados.tipo) throw badRequest('Meta de outro tipo não pode entrar neste lote.');
+          const info = {};
+          r.ids.push(await atualizarMeta(conn, usuario, id, { ...dados, ativo: true }, info));
+          if (info.mudou) r.alteradas += 1;
+        } else {
+          r.ids.push(await inserirMeta(conn, usuario, dados));
+          r.criadas += 1;
+        }
+      } catch (e) {
+        if (e instanceof HttpError && e.statusCode === 409) { conflitos.push(rotulo); return; }
+        if (e instanceof HttpError && e.statusCode === 400) throw badRequest(`${rotulo}: ${e.message}`);
+        throw e;
+      }
+    };
+    if (metaCliente) {
+      await gravar(idOpcional(metaCliente.id, 'Meta'), { ...comum, tipo: 'CLIENTE', ...objetivos(metaCliente) }, 'Meta do cliente');
+    }
+    for (const i of itens) {
+      const [[p]] = await conn.query('SELECT codigo_sap FROM produtos WHERE id = ?', [Number(i?.produto_id) || 0]);
+      await gravar(idOpcional(i?.id, 'Meta'), { ...comum, produto_id: i?.produto_id, ...objetivos(i ?? {}) }, `Produto ${p?.codigo_sap ?? i?.produto_id ?? '?'}`);
+    }
+    if (conflitos.length) {
+      throw conflict(`Já existe meta ativa igual (mesmo nome e período) para: ${conflitos.join(', ')}. Nada foi gravado.`, { conflitos });
+    }
+    return r;
+  });
+  return resultado;
 }

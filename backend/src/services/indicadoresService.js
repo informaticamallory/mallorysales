@@ -170,7 +170,7 @@ export async function opcoesFiltros(usuario) {
       ${usuario.visaoTotal ? '' : 'WHERE g.id IN (SELECT c.grupo_id FROM clientes c WHERE c.vendedor_id IN (?) AND c.grupo_id IS NOT NULL) OR g.criado_por = ?'}
       ORDER BY g.nome`, usuario.visaoTotal ? [] : [idsCarteira(usuario), usuario.id]);
   const [produtos] = await pool.query(
-    'SELECT id, codigo_sap AS codigo, descricao, ativo FROM produtos ORDER BY descricao LIMIT 10000');
+    'SELECT id, codigo_sap AS codigo, descricao, categoria, ativo FROM produtos ORDER BY descricao LIMIT 10000');
   let representantes = [];
   if (podeFiltrarRepresentante(usuario)) {
     const ids = usuario.visaoTotal ? null : idsCarteira(usuario);

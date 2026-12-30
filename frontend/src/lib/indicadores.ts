@@ -15,7 +15,7 @@ export type OpcoesFiltros = {
   periodo_padrao: { de: string; ate: string };
   grupos: { id: number; nome: string }[];
   polos: { id: number; codigo_sap: string | null; nome: string; razao_social: string; cnpj: string | null; cidade: string | null; uf: string | null; grupo_id: number | null; vendedor_id: number | null }[];
-  produtos: { id: number; codigo: string | null; descricao: string; ativo: boolean }[];
+  produtos: { id: number; codigo: string | null; descricao: string; categoria: string | null; ativo: boolean }[];
   representantes: { id: number; nome: string; perfil: string; ativo: boolean }[];
   pode_filtrar_representante: boolean;
   pode_gerir_metas: boolean;
@@ -170,7 +170,17 @@ export const indicadoresApi = {
   produtos: (f: FiltrosPainel, ordem: "quantidade" | "valor") => apiFetch<ProdutosIndicadores>(`/api/indicadores/produtos?${qsFiltros(f, { ordem })}`),
 };
 
+// Cadastro em lote: várias metas do mesmo cliente (ou representante), período e nome numa transação só.
+export type LoteEntrada = {
+  tipo: TipoMeta; nome: string | null; cliente_id: number | null; vendedor_id: number | null; data_inicio: string; data_fim: string; observacao: string | null;
+  itens: { id?: number; produto_id: number; meta_quantidade: number | null; meta_valor: number | null; meta_margem_pct: number | null }[];
+  meta_cliente: { id?: number; meta_quantidade?: number | null; meta_valor?: number | null; meta_margem_pct?: number | null } | null;
+  remover_ids: number[];
+};
+export type LoteResultado = { criadas: number; alteradas: number; desativadas: number; ids: number[] };
+
 export const metasApi = {
+  salvarLote: (body: LoteEntrada) => apiFetch<LoteResultado>("/api/metas/lote", { method: "POST", body: json(body) }),
   listar: (f: FiltrosPainel, situacao = "ativas", nome = "") => apiFetch<ListaMetas>(`/api/metas?${qsFiltros(f, { situacao, nome })}`),
   criar: (body: MetaEntrada) => apiFetch<{ meta: Meta }>("/api/metas", { method: "POST", body: json(body) }),
   alterar: (id: number, body: Partial<MetaEntrada> & { ativo?: boolean }) => apiFetch<{ meta: Meta }>(`/api/metas/${id}`, { method: "PUT", body: json(body) }),

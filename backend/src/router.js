@@ -257,6 +257,7 @@ rota('GET', '/api/indicadores/clientes', async ({ usuario, url }) => [200, await
 rota('GET', '/api/indicadores/produtos', async ({ usuario, url }) => [200, await indicadores.produtos(usuario, url.searchParams)]);
 rota('GET', '/api/metas', async ({ usuario, url }) => [200, await metas.listarMetas(usuario, url.searchParams)]);
 rota('POST', '/api/metas', async ({ usuario, body }) => [201, await metas.criarMeta(usuario, body)], { comBody: true });
+rota('POST', '/api/metas/lote', async ({ usuario, body }) => [200, await metas.salvarLote(usuario, body)], { comBody: true });
 rota('GET', '/api/metas/(?<id>\\d+)', async ({ usuario, params }) => [200, await metas.obterMeta(usuario, params.id)]);
 rota('(?:PUT|PATCH)', '/api/metas/(?<id>\\d+)', async ({ usuario, params, body }) => [200, await metas.alterarMeta(usuario, params.id, body)], { comBody: true });
 rota('DELETE', '/api/metas/(?<id>\\d+)', async ({ usuario, params }) => [200, await metas.desativarMeta(usuario, params.id)]);

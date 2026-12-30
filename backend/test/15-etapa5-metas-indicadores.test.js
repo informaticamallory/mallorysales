@@ -454,3 +454,64 @@ describe('Metas — cliente/produto e nome da meta (2026-12-30)', () => {
     assert.equal(rel.linhas[0].tipo, 'Cliente/produto');
   });
 });
+
+describe('Metas — cadastro em lote (2026-12-30)', () => {
+  const lote = (extra = {}) => ({
+    tipo: 'CLIENTE_PRODUTO', nome: 'Lote Dez', cliente_id: ids.cliA1, data_inicio: '2026-12-01', data_fim: '2026-12-31',
+    itens: [{ produto_id: ids.p1, meta_quantidade: 10, meta_valor: 1000 }, { produto_id: ids.p2, meta_valor: 500, meta_margem_pct: 20 }],
+    meta_cliente: { meta_valor: 3000 }, ...extra,
+  });
+  const doLote = async () => (await req('GET', '/api/metas?de=2026-12-01&ate=2026-12-31&nome=Lote%20Dez', 'com')).data.metas;
+
+  test('cria produtos + meta do cliente numa vez; conflito desfaz tudo; representante → 403', async () => {
+    const r = await req('POST', '/api/metas/lote', 'com', lote());
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.criadas, 3);
+    const metas = await doLote();
+    assert.deepEqual(metas.map((m) => m.tipo).sort(), ['CLIENTE', 'CLIENTE_PRODUTO', 'CLIENTE_PRODUTO']);
+    assert.ok(metas.every((m) => m.nome === 'Lote Dez' && m.data_inicio === '2026-12-01'));
+    // Repetir: p1 já existe → 409 com a lista; p3 (novo) não pode ter sido gravado.
+    const dup = await req('POST', '/api/metas/lote', 'com', lote({ meta_cliente: null, itens: [{ produto_id: ids.p3, meta_quantidade: 1 }, { produto_id: ids.p1, meta_quantidade: 1 }] }));
+    assert.equal(dup.status, 409);
+    assert.match(dup.data.message, /Produto .* Nada foi gravado/);
+    assert.equal((await doLote()).length, 3);
+    assert.equal((await req('POST', '/api/metas/lote', 'rep_a', lote({ nome: 'Outro' }))).status, 403);
+    assert.equal((await req('POST', '/api/metas/lote', 'com', lote({ nome: 'Outro', cliente_id: ids.cliB1 }))).status, 404);
+    assert.equal((await req('POST', '/api/metas/lote', 'com', lote({ nome: 'Outro', itens: [{ produto_id: ids.p1, meta_quantidade: 1 }, { produto_id: ids.p1, meta_quantidade: 2 }] }))).status, 400);
+    const semObj = await req('POST', '/api/metas/lote', 'com', lote({ nome: 'Outro', itens: [{ produto_id: ids.p1 }] }));
+    assert.equal(semObj.status, 400);
+    assert.match(semObj.data.message, /^Produto /);
+  });
+
+  test('editar lote: muda período e valores, inclui produto, tira outro (desativa) e a meta do cliente', async () => {
+    const atuais = await doLote();
+    const m1 = atuais.find((m) => m.produto_id === ids.p1);
+    const m2 = atuais.find((m) => m.produto_id === ids.p2);
+    const mc = atuais.find((m) => m.tipo === 'CLIENTE');
+    const r = await req('POST', '/api/metas/lote', 'com', lote({
+      data_fim: '2026-12-30',
+      itens: [{ id: m1.id, produto_id: ids.p1, meta_quantidade: 12 }, { produto_id: ids.p3, meta_quantidade: 5 }],
+      meta_cliente: null, remover_ids: [m2.id, mc.id],
+    }));
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.deepEqual([r.data.criadas, r.data.alteradas, r.data.desativadas], [1, 1, 2]); // p1 mudou (qtd e fim)
+    const depois = await doLote();
+    assert.deepEqual(depois.map((m) => m.produto_id).sort(), [ids.p1, ids.p3].sort());
+    assert.ok(depois.every((m) => m.data_fim === '2026-12-30'));
+    assert.equal(depois.find((m) => m.id === m1.id).meta.quantidade, 12);
+    const m2Agora = (await req('GET', `/api/metas/${m2.id}`, 'com')).data.meta;
+    assert.equal(m2Agora.ativo, false);
+  });
+
+  test('lote de produto do representante; opções trazem o grupo do produto', async () => {
+    const r = await req('POST', '/api/metas/lote', 'com', {
+      tipo: 'PRODUTO', nome: 'Lote Rep', vendedor_id: ids.repA, data_inicio: '2026-12-01', data_fim: '2026-12-31',
+      itens: [{ produto_id: ids.p1, meta_quantidade: 3 }, { produto_id: ids.p2, meta_quantidade: 4 }],
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.criadas, 2);
+    assert.equal((await req('POST', '/api/metas/lote', 'com', { tipo: 'PRODUTO', vendedor_id: ids.repB, data_inicio: '2026-12-01', data_fim: '2026-12-31', itens: [{ produto_id: ids.p1, meta_quantidade: 1 }] })).status, 403);
+    const op = (await req('GET', '/api/indicadores/filtros', 'com')).data;
+    assert.ok('categoria' in op.produtos[0]);
+  });
+});

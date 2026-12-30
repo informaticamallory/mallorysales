@@ -16,8 +16,9 @@ function agoraLocal() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export function Modal({ titulo, subtitulo, onClose, children, rodape, aviso }: {
+export function Modal({ titulo, subtitulo, onClose, children, rodape, aviso, largo }: {
   titulo: string; subtitulo?: string; onClose: () => void; children: React.ReactNode; rodape: React.ReactNode; aviso?: React.ReactNode;
+  largo?: boolean; // grade de vários itens (ex.: metas em lote)
 }) {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -26,7 +27,7 @@ export function Modal({ titulo, subtitulo, onClose, children, rodape, aviso }: {
   }, [onClose]);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/45 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={titulo}>
-      <div className="flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-card shadow-2xl sm:max-w-lg sm:rounded-xl">
+      <div className={`flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-card shadow-2xl ${largo ? "sm:max-w-3xl" : "sm:max-w-lg"} sm:rounded-xl`}>
         <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div className="min-w-0">
             <h3 className="text-base font-semibold">{titulo}</h3>
