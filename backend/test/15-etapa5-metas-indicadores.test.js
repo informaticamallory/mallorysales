@@ -415,3 +415,42 @@ describe('Etapa 5 — cálculo ao vivo', () => {
     assert.equal(rel.linhas.find((l) => l.numero === ped.P1.numero).conta, 'N');
   });
 });
+
+describe('Metas — cliente/produto e nome da meta (2026-12-30)', () => {
+  const metaCliProd = (extra = {}) => ({ tipo: 'CLIENTE_PRODUTO', cliente_id: ids.cliA1, produto_id: ids.p1, data_inicio: '2026-10-01', data_fim: '2026-10-31', meta_quantidade: 10, ...extra });
+
+  test('meta de CLIENTE_PRODUTO: produto nos pedidos do cliente (outro cliente não conta); exige cliente e produto', async () => {
+    const c = await req('POST', '/api/metas', 'com', metaCliProd());
+    assert.equal(c.status, 201, JSON.stringify(c.data));
+    const m = c.data.meta;
+    assert.equal(m.tipo, 'CLIENTE_PRODUTO');
+    assert.equal(m.nome, null);
+    assert.equal(m.representante, 'Rep A');
+    // P1 foi cancelado no teste anterior: sobra P2 (p1: 1; 95). A2 (outro cliente) e B1 (repB) fora.
+    assert.equal(m.realizado.quantidade, 1);
+    assert.equal(m.realizado.valor, 95);
+    assert.equal((await req('GET', `/api/metas/${m.id}`, 'rep_a')).status, 200);
+    assert.equal((await req('GET', `/api/metas/${m.id}`, 'rep_b')).status, 404);
+    assert.equal((await req('POST', '/api/metas', 'com', metaCliProd({ produto_id: null }))).status, 400);
+    assert.equal((await req('POST', '/api/metas', 'com', metaCliProd({ cliente_id: null }))).status, 400);
+    assert.equal((await req('POST', '/api/metas', 'com', metaCliProd({ cliente_id: ids.cliB1 }))).status, 404);
+  });
+
+  test('nome: metas de nomes diferentes coexistem no mesmo alvo e período; mesmo nome → 409; filtro por nome', async () => {
+    const bf = await req('POST', '/api/metas', 'com', metaCliProd({ nome: '  Black   Friday ' }));
+    assert.equal(bf.status, 201, JSON.stringify(bf.data));
+    assert.equal(bf.data.meta.nome, 'Black Friday');
+    assert.equal(bf.data.meta.realizado.quantidade, 1); // a mesma venda conta nas duas metas
+    assert.equal((await req('POST', '/api/metas', 'com', metaCliProd({ nome: 'black friday' }))).status, 409);
+    assert.equal((await req('POST', '/api/metas', 'com', metaCliProd({ nome: 'x'.repeat(81) }))).status, 400);
+    const lista = (await req('GET', '/api/metas?de=2026-10-01&ate=2026-10-31&nome=Black%20Friday', 'com')).data;
+    assert.ok(lista.nomes_metas.includes('Black Friday'));
+    assert.deepEqual(lista.metas.map((x) => x.id), [bf.data.meta.id]);
+    const semNome = (await req('GET', '/api/metas?de=2026-10-01&ate=2026-10-31&nome=-', 'com')).data;
+    assert.ok(semNome.metas.length > 0 && semNome.metas.every((x) => x.nome == null));
+    const rel = (await req('GET', '/api/relatorios/metas?de=2026-10-01&ate=2026-10-31&nome=Black%20Friday', 'com')).data;
+    assert.equal(rel.linhas.length, 1);
+    assert.equal(rel.linhas[0].nome, 'Black Friday');
+    assert.equal(rel.linhas[0].tipo, 'Cliente/produto');
+  });
+});

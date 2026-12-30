@@ -66,8 +66,9 @@ export type ProdutosIndicadores = {
 };
 
 export type Dimensao = "quantidade" | "valor" | "margem";
+export type TipoMeta = "CLIENTE" | "CLIENTE_PRODUTO" | "PRODUTO";
 export type Meta = {
-  id: number; tipo: "CLIENTE" | "PRODUTO";
+  id: number; tipo: TipoMeta; nome: string | null;
   cliente_id: number | null; cliente: string | null; cliente_razao_social: string | null; grupo_id: number | null; grupo: string | null;
   produto_id: number | null; produto_codigo: string | null; produto: string | null;
   vendedor_id: number | null; representante: string | null; alvo: string;
@@ -80,13 +81,14 @@ export type Meta = {
 };
 export type TotalDimensao = { metas: number; meta: number | null; realizado: number | null; saldo: number | null; atingido_pct: number | null };
 export type ListaMetas = {
-  filtros: FiltrosResposta & { situacao: string; tipo: string | null };
+  filtros: FiltrosResposta & { situacao: string; tipo: string | null; nome: string | null };
+  nomes_metas: string[];
   metas: Meta[];
   totais: { metas: number; quantidade: TotalDimensao; valor: TotalDimensao; margem: TotalDimensao & { disponivel: false } };
   margem: Indisponivel; pode_gerir: boolean; regra: string;
 };
 export type MetaEntrada = {
-  tipo: "CLIENTE" | "PRODUTO"; cliente_id?: number | null; produto_id?: number | null; vendedor_id?: number | null;
+  tipo: TipoMeta; nome?: string | null; cliente_id?: number | null; produto_id?: number | null; vendedor_id?: number | null;
   data_inicio: string; data_fim: string; meta_quantidade?: number | null; meta_valor?: number | null; meta_margem_pct?: number | null; observacao?: string | null;
 };
 
@@ -169,7 +171,7 @@ export const indicadoresApi = {
 };
 
 export const metasApi = {
-  listar: (f: FiltrosPainel, situacao = "ativas") => apiFetch<ListaMetas>(`/api/metas?${qsFiltros(f, { situacao })}`),
+  listar: (f: FiltrosPainel, situacao = "ativas", nome = "") => apiFetch<ListaMetas>(`/api/metas?${qsFiltros(f, { situacao, nome })}`),
   criar: (body: MetaEntrada) => apiFetch<{ meta: Meta }>("/api/metas", { method: "POST", body: json(body) }),
   alterar: (id: number, body: Partial<MetaEntrada> & { ativo?: boolean }) => apiFetch<{ meta: Meta }>(`/api/metas/${id}`, { method: "PUT", body: json(body) }),
   desativar: (id: number) => apiFetch<{ meta: Meta }>(`/api/metas/${id}`, { method: "DELETE" }),

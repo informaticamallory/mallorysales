@@ -10,7 +10,7 @@ import { Botao, Modal } from "@/components/crm-modais";
 import { fmtMoney } from "@/lib/format";
 import {
   dataBr, fmtCompacto, fmtNum, fmtPct, metasApi,
-  type Dimensao, type FiltrosPainel, type Meta, type MetaEntrada, type OpcoesFiltros,
+  type Dimensao, type FiltrosPainel, type Meta, type MetaEntrada, type OpcoesFiltros, type TipoMeta,
 } from "@/lib/indicadores";
 
 const DIMENSOES: { chave: Dimensao; label: string }[] = [
@@ -19,21 +19,30 @@ const DIMENSOES: { chave: Dimensao; label: string }[] = [
   { chave: "margem", label: "Margem" },
 ];
 
+// Tipos de meta: rótulo do botão no cadastro e da etiqueta na lista.
+const TIPOS_META: { chave: TipoMeta; botao: string; etiqueta: string; cor: string }[] = [
+  { chave: "CLIENTE", botao: "Cliente", etiqueta: "Cliente", cor: "bg-sky-100 text-sky-800" },
+  { chave: "CLIENTE_PRODUTO", botao: "Cliente / produto", etiqueta: "Cliente/produto", cor: "bg-amber-100 text-amber-800" },
+  { chave: "PRODUTO", botao: "Produto / representante", etiqueta: "Produto", cor: "bg-violet-100 text-violet-800" },
+];
+const tipoMeta = (t: TipoMeta) => TIPOS_META.find((x) => x.chave === t) ?? TIPOS_META[0];
+
 const fmtDim = (d: Dimensao, v: number | null | undefined) => (v == null ? "—" : d === "valor" ? fmtMoney(v) : fmtNum(v));
 
 export function MetasPainel({ filtros, opcoes }: { filtros: FiltrosPainel; opcoes: OpcoesFiltros | undefined }) {
   const qc = useQueryClient();
   const [dim, setDim] = useState<Dimensao>("valor");
   const [situacao, setSituacao] = useState("ativas");
+  const [nomeMeta, setNomeMeta] = useState("");
   const [editando, setEditando] = useState<Meta | "nova" | null>(null);
   const { data, isLoading, error } = useQuery({
-    queryKey: ["metas", filtros, situacao],
-    queryFn: () => metasApi.listar(filtros, situacao),
+    queryKey: ["metas", filtros, situacao, nomeMeta],
+    queryFn: () => metasApi.listar(filtros, situacao, nomeMeta),
     placeholderData: (anterior) => anterior,
   });
   const desativar = useMutation({
     mutationFn: (m: Meta) => metasApi.desativar(m.id),
-    onSuccess: () => { toast.success("Meta desativada."); qc.invalidateQueries({ queryKey: ["metas"] }); },
+    onSuccess: () => { toast.success("Meta desativada."); qc.invalidateQueries({ queryKey: ["metas"] }); qc.invalidateQueries({ queryKey: ["relatorio", "metas"] }); },
     onError: (e: Error) => toast.error(e.message),
   });
   const gestor = Boolean(data?.pode_gerir ?? opcoes?.pode_gerir_metas);
@@ -67,6 +76,12 @@ export function MetasPainel({ filtros, opcoes }: { filtros: FiltrosPainel; opcoe
         <select value={situacao} onChange={(e) => setSituacao(e.target.value)} aria-label="Situação das metas"
           className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">
           <option value="ativas">Metas ativas</option><option value="inativas">Desativadas</option><option value="todas">Todas</option>
+        </select>
+        <select value={nomeMeta} onChange={(e) => setNomeMeta(e.target.value)} aria-label="Nome da meta"
+          className="max-w-[220px] rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm">
+          <option value="">Todos os nomes</option>
+          {(data?.nomes_metas ?? []).concat(nomeMeta && nomeMeta !== "-" && !data?.nomes_metas.includes(nomeMeta) ? [nomeMeta] : []).map((n) => <option key={n} value={n}>{n}</option>)}
+          <option value="-">Sem nome</option>
         </select>
         {gestor && (
           <button type="button" onClick={() => setEditando("nova")} className="ml-auto flex min-h-9 items-center gap-1 rounded-md bg-primary px-3 text-sm font-medium text-white hover:bg-primary-600">
@@ -149,9 +164,11 @@ export function MetasPainel({ filtros, opcoes }: { filtros: FiltrosPainel; opcoe
               return (
                 <tr key={m.id} className={`border-t border-slate-100 ${m.ativo ? "" : "bg-slate-50 text-muted-foreground"}`}>
                   <td className="px-3 py-2">
-                    <span className={`mr-1.5 rounded-full px-2 py-0.5 text-[11px] ${m.tipo === "CLIENTE" ? "bg-sky-100 text-sky-800" : "bg-violet-100 text-violet-800"}`}>{m.tipo === "CLIENTE" ? "Cliente" : "Produto"}</span>
-                    <span className="font-medium">{m.tipo === "CLIENTE" ? m.cliente : m.produto}</span>
-                    {m.tipo === "CLIENTE" && m.grupo && <span className="block text-xs text-muted-foreground">{m.grupo}</span>}
+                    {m.nome && <span className="mb-0.5 block text-xs font-semibold text-slate-500">{m.nome}</span>}
+                    <span className={`mr-1.5 rounded-full px-2 py-0.5 text-[11px] ${tipoMeta(m.tipo).cor}`}>{tipoMeta(m.tipo).etiqueta}</span>
+                    <span className="font-medium">{m.tipo === "PRODUTO" ? m.produto : m.cliente}</span>
+                    {m.tipo === "CLIENTE_PRODUTO" && <span className="block text-xs text-slate-600">{m.produto}</span>}
+                    {m.tipo !== "PRODUTO" && m.grupo && <span className="block text-xs text-muted-foreground">{m.grupo}</span>}
                     {!m.ativo && <span className="ml-1 text-xs">(desativada)</span>}
                   </td>
                   <td className="px-3 py-2">{m.representante ?? "—"}</td>
@@ -181,7 +198,7 @@ export function MetasPainel({ filtros, opcoes }: { filtros: FiltrosPainel; opcoe
                       <button type="button" onClick={() => setEditando(m)} className="rounded px-2 py-1 text-xs text-primary-700 hover:bg-primary-100"><i className="ri-edit-line mr-0.5" />Editar</button>
                       {m.ativo && (
                         <button type="button" disabled={desativar.isPending}
-                          onClick={() => window.confirm(`Desativar a meta "${m.alvo}" (${dataBr(m.data_inicio)} a ${dataBr(m.data_fim)})? Ela deixa de aparecer nas metas ativas; o histórico fica guardado.`) && desativar.mutate(m)}
+                          onClick={() => window.confirm(`Desativar a meta "${m.nome ? `${m.nome} · ` : ""}${m.alvo}" (${dataBr(m.data_inicio)} a ${dataBr(m.data_fim)})? Ela deixa de aparecer nas metas ativas; o histórico fica guardado.`) && desativar.mutate(m)}
                           className="rounded px-2 py-1 text-xs text-rose-700 hover:bg-rose-50"><i className="ri-close-circle-line mr-0.5" />Desativar</button>
                       )}
                     </td>
@@ -195,7 +212,7 @@ export function MetasPainel({ filtros, opcoes }: { filtros: FiltrosPainel; opcoe
 
       {editando && opcoes && (
         <MetaModal meta={editando === "nova" ? null : editando} opcoes={opcoes} padrao={filtros} onClose={() => setEditando(null)}
-          onSalvo={() => { setEditando(null); qc.invalidateQueries({ queryKey: ["metas"] }); }} />
+          onSalvo={() => { setEditando(null); qc.invalidateQueries({ queryKey: ["metas"] }); qc.invalidateQueries({ queryKey: ["relatorio", "metas"] }); }} />
       )}
     </div>
   );
@@ -217,7 +234,8 @@ const numeroOuNulo = (s: string) => (s.trim() === "" ? null : Number(s.replace("
 function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
   meta: Meta | null; opcoes: OpcoesFiltros; padrao: FiltrosPainel; onClose: () => void; onSalvo: () => void;
 }) {
-  const [tipo, setTipo] = useState<"CLIENTE" | "PRODUTO">(meta?.tipo ?? "CLIENTE");
+  const [tipo, setTipo] = useState<TipoMeta>(meta?.tipo ?? "CLIENTE");
+  const [nome, setNome] = useState(meta?.nome ?? "");
   const [clienteId, setClienteId] = useState(meta?.cliente_id ? String(meta.cliente_id) : padrao.cliente_id ?? "");
   const [produtoId, setProdutoId] = useState(meta?.produto_id ? String(meta.produto_id) : padrao.produto_id ?? "");
   const [vendedorId, setVendedorId] = useState(meta?.tipo === "PRODUTO" && meta.vendedor_id ? String(meta.vendedor_id) : padrao.vendedor_id ?? "");
@@ -232,9 +250,9 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
   const salvar = useMutation({
     mutationFn: async () => {
       const body: MetaEntrada = {
-        tipo, data_inicio: inicio, data_fim: fim,
-        cliente_id: tipo === "CLIENTE" ? Number(clienteId) || null : null,
-        produto_id: tipo === "PRODUTO" ? Number(produtoId) || null : null,
+        tipo, nome: nome.trim() || null, data_inicio: inicio, data_fim: fim,
+        cliente_id: tipo !== "PRODUTO" ? Number(clienteId) || null : null,
+        produto_id: tipo !== "CLIENTE" ? Number(produtoId) || null : null,
         vendedor_id: tipo === "PRODUTO" ? Number(vendedorId) || null : null,
         meta_quantidade: numeroOuNulo(qtd), meta_valor: numeroOuNulo(valor), meta_margem_pct: numeroOuNulo(margem), observacao: obs.trim() || null,
       };
@@ -252,8 +270,8 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
     .map((p) => ({ valor: String(p.id), rotulo: p.codigo ? `${p.codigo} — ${p.descricao}` : p.descricao })), [opcoes.produtos, produtoId]);
 
   const problemas: string[] = [];
-  if (tipo === "CLIENTE" && !clienteId) problemas.push("Escolha o cliente.");
-  if (tipo === "PRODUTO" && !produtoId) problemas.push("Escolha o produto.");
+  if (tipo !== "PRODUTO" && !clienteId) problemas.push("Escolha o cliente.");
+  if (tipo !== "CLIENTE" && !produtoId) problemas.push("Escolha o produto.");
   if (tipo === "PRODUTO" && !vendedorId) problemas.push("Escolha o representante.");
   if (!inicio || !fim || fim < inicio) problemas.push("Período inválido.");
   const objetivos = [qtd, valor, margem].map(numeroOuNulo);
@@ -261,19 +279,23 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
   if (!objetivos.some((n) => n != null && n > 0)) problemas.push("Informe pelo menos um objetivo: quantidade, valor ou margem.");
 
   return (
-    <Modal titulo={meta ? "Editar meta" : "Nova meta"} subtitulo={meta ? meta.alvo : "Meta por cliente ou por produto do representante"} onClose={onClose}
+    <Modal titulo={meta ? "Editar meta" : "Nova meta"} subtitulo={meta ? `${meta.nome ? `${meta.nome} · ` : ""}${meta.alvo}` : "Por cliente, cliente/produto ou produto do representante"} onClose={onClose}
       aviso={erro}
       rodape={<>
         <Botao onClick={onClose}>Cancelar</Botao>
         <Botao primario disabled={salvar.isPending || problemas.length > 0} onClick={() => { setErro(null); salvar.mutate(); }}>{salvar.isPending ? "Salvando..." : "Salvar meta"}</Botao>
       </>}>
+      <label className="block"><span className={rotuloCls}>Nome da meta (opcional)</span>
+        <input value={nome} onChange={(e) => setNome(e.target.value)} maxLength={80} placeholder="ex.: Meta anual, Mês das mães, Black Friday" className={campo} />
+        <span className="mt-1 block text-xs text-muted-foreground">Metas podem coexistir no ano; uma venda conta em todas as metas cujo período a inclui.</span>
+      </label>
       <div>
         <span className={rotuloCls}>Tipo</span>
-        <div className="flex gap-2">
-          {(["CLIENTE", "PRODUTO"] as const).map((t) => (
-            <button key={t} type="button" disabled={Boolean(meta)} onClick={() => setTipo(t)} aria-pressed={tipo === t}
-              className={`min-h-10 flex-1 rounded-md border px-3 text-sm disabled:cursor-not-allowed ${tipo === t ? "border-primary bg-primary-100 font-medium text-primary-700" : "border-slate-200 text-slate-600"}`}>
-              {t === "CLIENTE" ? "Cliente" : "Produto / representante"}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {TIPOS_META.map((t) => (
+            <button key={t.chave} type="button" disabled={Boolean(meta)} onClick={() => setTipo(t.chave)} aria-pressed={tipo === t.chave}
+              className={`min-h-10 rounded-md border px-3 text-sm disabled:cursor-not-allowed ${tipo === t.chave ? "border-primary bg-primary-100 font-medium text-primary-700" : "border-slate-200 text-slate-600"}`}>
+              {t.botao}
             </button>
           ))}
         </div>
@@ -285,6 +307,18 @@ function MetaModal({ meta, opcoes, padrao, onClose, onSalvo }: {
             opcoes={opcoesClientes} />
           <span className="mt-1 block text-xs text-muted-foreground">Conta as vendas do cliente no período (pedidos que entram no realizado).</span>
         </div>
+      ) : tipo === "CLIENTE_PRODUTO" ? (
+        <>
+          <div className="block"><span className={rotuloCls}>Cliente</span>
+            <CampoBusca classe={campo} rotuloAcessivel="cliente" valor={clienteId} onChange={setClienteId} placeholder="Digite nome, razão social, CNPJ ou cidade"
+              opcoes={opcoesClientes} />
+          </div>
+          <div className="block"><span className={rotuloCls}>Produto</span>
+            <CampoBusca classe={campo} rotuloAcessivel="produto" valor={produtoId} onChange={setProdutoId} placeholder="Digite código ou descrição"
+              opcoes={opcoesProdutos} />
+            <span className="mt-1 block text-xs text-muted-foreground">Conta as vendas desse produto para esse cliente no período.</span>
+          </div>
+        </>
       ) : (
         <>
           <div className="block"><span className={rotuloCls}>Produto</span>

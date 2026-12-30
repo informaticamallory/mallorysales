@@ -176,8 +176,9 @@ const RELATORIOS = {
     aba: 'Metas',
     ignorar: [],
     colunas: [
-      { chave: 'tipo', titulo: 'Tipo', tipo: 'texto', largura: 10, peso: 0.8 },
-      { chave: 'alvo', titulo: 'Alvo', tipo: 'texto', largura: 34, peso: 2.6 },
+      { chave: 'nome', titulo: 'Nome da meta', tipo: 'texto', largura: 18, peso: 1.0 },
+      { chave: 'tipo', titulo: 'Tipo', tipo: 'texto', largura: 14, peso: 0.9 },
+      { chave: 'alvo', titulo: 'Alvo', tipo: 'texto', largura: 34, peso: 2.3 },
       { chave: 'representante', titulo: 'Representante', tipo: 'texto', largura: 20, peso: 1.4 },
       { chave: 'periodo', titulo: 'Período', tipo: 'texto', largura: 22, peso: 1.6 },
       { chave: 'meta_quantidade', titulo: 'Meta qtd.', tipo: 'numero', largura: 11, peso: 0.9 },
@@ -189,10 +190,10 @@ const RELATORIOS = {
       { chave: 'saldo_valor', titulo: 'Saldo (R$)', tipo: 'moeda', largura: 15, peso: 1.1 },
       { chave: 'atingido_valor', titulo: '% valor', tipo: 'percentual', largura: 8, peso: 0.6 },
       { chave: 'meta_margem', titulo: 'Meta margem %', tipo: 'percentual', largura: 10, peso: 0.7 },
-      { chave: 'margem', titulo: 'Margem realizada', tipo: 'texto', largura: 14, peso: 0.9 },
+      { chave: 'margem', titulo: 'Margem realizada', tipo: 'texto', largura: 14, peso: 1.0 },
     ],
     avisos: () => [
-      'Realizado = itens dos pedidos que contam (não orçamento; aguardando envio, enviado ao SAP ou confirmado) com data do pedido dentro da vigência de cada meta. Meta de cliente: pedidos do cliente. Meta de produto: pedidos do representante com o produto.',
+      'Realizado = itens dos pedidos que contam (não orçamento; aguardando envio, enviado ao SAP ou confirmado) com data do pedido dentro da vigência de cada meta. Meta de cliente: pedidos do cliente. Meta de cliente/produto: pedidos do cliente com o produto. Meta de produto: pedidos do representante com o produto. Uma venda conta em todas as metas cujo período a inclui.',
       'Saldo = meta − realizado. % = realizado / meta.',
       `Margem: indisponível — ${MARGEM.motivo}`,
       'Período do filtro: lista as metas cuja vigência intercepta o período.',
@@ -202,8 +203,9 @@ const RELATORIOS = {
       const total = r.metas.length;
       const linhas = r.metas.slice(offset, offset + Math.max(limit, 0)).map((m) => ({
         id: m.id,
-        tipo: m.tipo === 'CLIENTE' ? 'Cliente' : 'Produto',
-        alvo: m.tipo === 'CLIENTE' ? `${m.cliente}${m.grupo ? ` (${m.grupo})` : ''}` : m.produto,
+        nome: m.nome ?? '',
+        tipo: m.tipo === 'CLIENTE' ? 'Cliente' : m.tipo === 'CLIENTE_PRODUTO' ? 'Cliente/produto' : 'Produto',
+        alvo: m.tipo === 'PRODUTO' ? m.produto : `${m.cliente}${m.grupo ? ` (${m.grupo})` : ''}${m.tipo === 'CLIENTE_PRODUTO' ? ` · ${m.produto}` : ''}`,
         representante: m.representante ?? '',
         periodo: `${dataBr(m.data_inicio)} a ${dataBr(m.data_fim)}`,
         meta_quantidade: m.meta.quantidade, realizado_quantidade: m.realizado.quantidade, saldo_quantidade: m.saldo.quantidade, atingido_quantidade: m.atingido_pct.quantidade,
