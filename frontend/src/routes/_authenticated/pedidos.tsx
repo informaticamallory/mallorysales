@@ -5,7 +5,6 @@ import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/clien
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
 import { aliquotaCbsIbs, aliquotaIpi, calcularImpostos, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
-import { DadosPrincipais, PanoramaPedido } from "@/components/panorama";
 import { AlertaAnaliseSap, FluxoDocumentosSap, itemSap, ResumoSap, TimelineSap } from "@/components/acompanhamento-sap";
 import { ETAPAS_ORCAMENTO, fmtMoney, fmtDate, getPedidoStatus, hojeLocal, situacaoDoPedido } from "@/lib/format";
 import {
@@ -1056,10 +1055,12 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
   if (orc) dados.push(["Validade", fmtDate(p.validade_orcamento)]);
   if (p.orcamento_origem) dados.push(["Origem", <button key="o" type="button" className="text-primary-700 underline" onClick={() => onAbrir(p.orcamento_origem!.id)}>Orçamento #{p.orcamento_origem.numero_interno ?? p.orcamento_origem.id}</button>]);
   if (p.pedido_convertido_id) dados.push(["Pedido gerado", <button key="g" type="button" className="text-primary-700 underline" onClick={() => onAbrir(p.pedido_convertido_id!)}>Abrir pedido</button>]);
-  // Em cima, o principal (o resto em "Ver todos os dados"); logo abaixo, o panorama com gráficos.
-  const ordemPrincipais = ["Cliente", orc ? "Orçamento" : "Pedido", "Situação no CRM", "Número SAP", "Representante", "Condição de pagamento", "Faturamento / Entrega", "Validade", "Origem", "Pedido gerado"];
-  const principais = ordemPrincipais.flatMap((r) => dados.filter(([l]) => l === r));
-  const demais = dados.filter(([l]) => !ordemPrincipais.includes(l));
+  // Faixa "Dados do pedido" (aba Itens e Impostos): só o que o cabeçalho não mostra.
+  const noCabecalho = ["Cliente", orc ? "Orçamento" : "Pedido", "Situação no CRM", "Número SAP", "Representante", "Condição de pagamento", "Faturamento / Entrega"];
+  const dadosFaixa: [string, React.ReactNode][] = [
+    ["Faturamento", fmtDate(p.data_faturamento)],
+    ...dados.filter(([l]) => !noCabecalho.includes(l)).map(([l, v]): [string, React.ReactNode] => [l === "Data do pedido do cliente" ? "Pedido do cliente" : l === "Tabela de preço" ? "Tabela" : l, v]),
+  ];
   const observacao = p.observacao ?? p.observacoes;
   const aprovacaoPendente = p.aprovacoes.find((a) => a.status === "PENDENTE");
   const precisaAprovacao = p.regras_resultado?.situacao === "REQUER_APROVACAO";
@@ -1104,7 +1105,7 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
         <button type="button" aria-label="Fechar" onClick={onClose} className="shrink-0 rounded-xl p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><i className="ri-close-line text-xl" /></button>
       </div>
 
-      <div className="shrink-0 space-y-3 border-b border-slate-200 bg-slate-50/90 px-5 py-3.5">
+      <div className="shrink-0 space-y-3 border-b border-slate-200 bg-slate-50/80 px-5 py-3.5">
         <ResumoSap a={sap} />
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -1243,8 +1244,17 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
               <i className="ri-shield-check-line shrink-0 text-base text-emerald-600" aria-hidden />
               Impostos (ICMS, IPI e CBS/IBS) estimados pelo portal; o valor final é o da NF-e emitida pelo SAP.
             </div>
-            <DadosPrincipais principais={principais} demais={demais} />
-            <PanoramaPedido p={p} nome={`${orc ? "Orçamento" : "Pedido"} ${pedidoNumero(p)}`} situacao={status.label} />
+            <div className="rounded-xl border border-slate-200 p-3.5">
+              <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">Dados do {orc ? "orçamento" : "pedido"}</p>
+              <dl className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+                {dadosFaixa.map(([rotulo, valor]) => (
+                  <div key={rotulo} className="flex items-baseline gap-1.5">
+                    <dt className="text-slate-500">{rotulo}</dt>
+                    <dd className="font-semibold text-slate-800">{valor}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
             <RegrasPainel recolhivel ocorrencias={ocorrencias} titulo={`Regras comerciais (avaliadas na última gravação${orc ? ", apenas informativas no orçamento" : ""})`} />
           </>
         )}
