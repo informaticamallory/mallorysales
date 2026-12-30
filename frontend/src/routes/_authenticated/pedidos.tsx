@@ -167,7 +167,7 @@ function ProgressoSap({ p }: { p: Pedido }) {
     <div className="min-w-[170px] space-y-2">
       {separando
         ? barra(`${pc(sep ?? 0)} em separação`, "Sep.", sep ?? 0, "bg-slate-300")
-        : barra(`${pc(e)} Entregue`, pc(e), e, e >= 100 ? "bg-emerald-500" : "bg-sky-500")}
+        : barra("Entregue", pc(e), e, e >= 100 ? "bg-emerald-500" : "bg-sky-500")}
       {barra("Faturado", pc(f), f, f >= 100 ? "bg-emerald-500" : "bg-primary")}
     </div>
   );
