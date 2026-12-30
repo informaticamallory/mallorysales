@@ -3,9 +3,8 @@
 // Os dados vêm de pedido.acompanhamento_sap.
 import { useState } from "react";
 import { toast } from "sonner";
-import { usuarioDaSessaoLocal } from "@/integrations/supabase/client";
 import { fmtDate, fmtMoney } from "@/lib/format";
-import { dataHoraBr, type AcompanhamentoSap, type NotaDaRemessa, type PedidoCompleto, type RemessaSap } from "@/lib/pedidos";
+import { dataHoraBr, EVENTO_LABEL, type AcompanhamentoSap, type NotaDaRemessa, type PedidoCompleto, type RemessaSap } from "@/lib/pedidos";
 
 const EVENTO_SAP: Record<string, { label: string; icone: string }> = {
   CRIACAO: { label: "Criado no SAP", icone: "ri-checkbox-circle-line" },
@@ -339,70 +338,196 @@ export function FluxoDocumentosSap({ p }: { p: PedidoCompleto }) {
 }
 
 // Aba "Histórico & Observações": linha do tempo dos eventos do SAP (mais recente primeiro) e mensagens técnicas (só Admin).
-export function TimelineSap({ p }: { p: PedidoCompleto }) {
+// Timeline & Histórico (aba Histórico & Observações): eventos do SAP e do portal numa linha só, do mais recente
+// para o mais antigo. Origem em etiqueta (SAP / Portal / Portal · automático / SAP + Portal); nota ou saída
+// estornada aparece apagada. Detalhes técnicos (mensagens do SAP e arquivo do envio) só para o Admin
+// (decisão de 2026-12-29).
+type Cor = "emerald" | "slate" | "slateClaro" | "violet" | "sky" | "blue" | "amber" | "rose";
+const PONTO: Record<Cor, { cheio: string; vazado: string }> = {
+  emerald: { cheio: "bg-emerald-500", vazado: "border-emerald-500" },
+  slate: { cheio: "bg-slate-500", vazado: "border-slate-400" },
+  slateClaro: { cheio: "bg-slate-300", vazado: "border-slate-300" },
+  violet: { cheio: "bg-violet-500", vazado: "border-violet-500" },
+  sky: { cheio: "bg-sky-500", vazado: "border-sky-500" },
+  blue: { cheio: "bg-blue-500", vazado: "border-blue-500" },
+  amber: { cheio: "bg-amber-500", vazado: "border-amber-500" },
+  rose: { cheio: "bg-rose-500", vazado: "border-rose-500" },
+};
+type Origem = "SAP" | "PORTAL" | "AMBOS";
+type EventoTimeline = {
+  chave: string; quando: string | null; ordem: number; titulo: string; meta?: string; desc?: string;
+  origem: Origem; automatico?: boolean; cor: Cor; estorno?: boolean; estornada?: boolean;
+  tecnico?: { linhas: { texto: string; tipo?: string | null }[]; copiar?: string };
+};
+const COR_PORTAL: Record<string, Cor> = {
+  CONFIRMADO_SAP: "blue", REJEITADO_SAP: "rose", CANCELADO_SAP: "slate", APROVADO: "emerald", REPROVADO: "rose",
+  SOLICITOU_APROVACAO: "amber", EMAIL_ENVIADO: "sky", EMAIL_FALHOU: "rose", FALHA_ENVIO: "rose", ENVIO_INCERTO: "amber",
+  ENVIO_CONFERIDO_NAO_RECEBIDO: "rose", ENVIO_CONFERIDO_RECEBIDO: "blue", ENVIO_RECONCILIADO: "blue",
+};
+const ordenavel = (v: string | null) => String(v ?? "").replace("T", " ").slice(0, 19);
+
+function montarTimeline(p: PedidoCompleto): EventoTimeline[] {
   const a = p.acompanhamento_sap;
-  const enviado = p.envios[p.envios.length - 1];
   const grupos = gruposDeNotas(a);
-  const qtdEvento = (e: AcompanhamentoSap["eventos"][number]) => {
-    const r = a?.remessas.find((x) => x.documento === e.documento);
+  const lista: EventoTimeline[] = [];
+  let ordem = 0;
+  const sap = a?.eventos ?? [];
+  const estornadoDepois = (e: (typeof sap)[number], tipo: string) => sap.some((x) => x.evento === tipo && x.id > e.id && (x.documento ?? "") === (e.documento ?? ""));
+  const qtdRemessa = (doc: string) => {
+    const r = a?.remessas.find((x) => x.documento === doc);
     return r ? r.itens.reduce((t, i) => t + i.quantidade, 0) : null;
   };
-  type Linha = { chave: string; quando: string | null; titulo: string; desc?: string; cor: string };
-  const linhas: Linha[] = [];
-  if (enviado) linhas.push({ chave: "envio", quando: enviado.criado_em, titulo: "Enviado ao SAP", desc: "Arquivo do pedido entregue ao SAP.", cor: "bg-blue-500 ring-blue-100" });
-  for (const e of a?.eventos ?? []) {
+  for (const e of sap) {
     const doc = e.documento ?? "";
-    const q = qtdEvento(e);
     const nf = e.nf_numero ?? doc;
-    let l: Omit<Linha, "chave" | "quando"> | null = null;
+    const q = qtdRemessa(doc);
+    let ev: Omit<EventoTimeline, "chave" | "quando" | "ordem" | "origem"> | null = null;
     if (e.evento === "CRIACAO") {
-      l = e.status === "ERRO" ? { titulo: "Recusado pelo SAP", desc: (e.mensagens ?? []).filter((m) => m.tipo === "E").map((m) => m.texto).join(" ") || undefined, cor: "bg-rose-500 ring-rose-100" }
-        : { titulo: `${rotuloEvento(e)}${e.ordem_sap ? ` (${e.ordem_sap})` : ""}`, desc: [e.valor_liquido != null ? `Valor ${fmtMoney(e.valor_liquido)}.` : "", rotuloEvento(e).includes("análise") ? "Aguardando liberação no SAP." : ""].filter(Boolean).join(" ") || undefined, cor: rotuloEvento(e).includes("análise") ? "bg-amber-500 ring-amber-100" : "bg-blue-500 ring-blue-100" };
-    } else if (e.evento === "LIBERACAO") l = { titulo: `Ordem liberada no SAP${e.ordem_sap ? ` (${e.ordem_sap})` : ""}`, desc: "Bloqueio retirado; o pedido segue para remessa.", cor: "bg-blue-500 ring-blue-100" };
-    else if (e.evento === "REMESSA") l = { titulo: `Remessa #${doc} criada`, desc: q != null ? `${num(q)} un. em separação.` : undefined, cor: "bg-sky-500 ring-sky-100" };
-    else if (e.evento === "SAIDA_MERCADORIA") l = { titulo: `Remessa #${doc} expedida`, desc: q != null ? `${num(q)} un. com saída da mercadoria.` : undefined, cor: "bg-violet-500 ring-violet-100" };
-    else if (e.evento === "SAIDA_MERCADORIA_ESTORNO") l = { titulo: `Saída da remessa #${doc} estornada`, cor: "bg-slate-400 ring-slate-100" };
-    else if (e.evento === "REMESSA_ELIMINADA") l = { titulo: `Remessa #${doc} eliminada`, cor: "bg-slate-400 ring-slate-100" };
+      const analise = rotuloEvento(e).includes("análise");
+      ev = e.status === "ERRO"
+        ? { titulo: "Recusado pelo SAP", desc: (e.mensagens ?? []).filter((m) => m.tipo === "E").map((m) => m.texto).join(" ") || undefined, cor: "rose" }
+        : { titulo: `${rotuloEvento(e)}${e.ordem_sap ? ` (${e.ordem_sap})` : ""}`,
+            desc: [e.valor_liquido != null ? `Valor líquido no SAP: ${fmtMoney(e.valor_liquido)}.` : "", analise ? "Aguardando liberação." : ""].filter(Boolean).join(" ") || undefined,
+            cor: analise ? "amber" : "blue" };
+    } else if (e.evento === "LIBERACAO") ev = { titulo: `Ordem liberada no SAP${e.ordem_sap ? ` (${e.ordem_sap})` : ""}`, desc: "Bloqueio retirado; o pedido segue para remessa.", cor: "blue" };
+    else if (e.evento === "REMESSA") ev = { titulo: `Remessa #${doc} criada`, desc: q != null ? `${num(q)} un. em separação.` : undefined, cor: "sky" };
+    else if (e.evento === "SAIDA_MERCADORIA") {
+      const est = estornadoDepois(e, "SAIDA_MERCADORIA_ESTORNO");
+      ev = { titulo: `Remessa #${doc} expedida`, desc: q != null ? `${num(q)} un. com saída da mercadoria.` : undefined, cor: est ? "slateClaro" : "violet", estornada: est };
+    } else if (e.evento === "SAIDA_MERCADORIA_ESTORNO") ev = { titulo: `Saída da remessa #${doc} estornada`, desc: "A mercadoria volta a contar como não expedida.", cor: "slate", estorno: true };
+    else if (e.evento === "REMESSA_ELIMINADA") ev = { titulo: `Remessa #${doc} eliminada`, cor: "slate", estorno: true };
     else if (e.evento === "FATURAMENTO") {
+      const est = estornadoDepois(e, "FATURAMENTO_ESTORNO");
       const g = grupos.get(doc) ?? [];
       const partes = (a?.remessas ?? []).flatMap((r) => r.notas.filter((n) => n.documento === doc));
       const qtd = partes.reduce((t, n) => t + n.quantidade, 0);
       const resumo = [qtd ? `${num(qtd)} un.` : "", e.valor_liquido != null ? fmtMoney(e.valor_liquido) : ""].filter(Boolean).join(" · ");
-      l = { titulo: `NF-e ${nf} emitida${g.length > 1 ? " (agrupada)" : ""}`,
-        desc: g.length ? `${g.length > 1 ? `Agrupa as remessas ${g.slice(0, -1).join(", ")} e ${g[g.length - 1]}` : `Remessa ${g[0]}`}${resumo ? ` (${resumo})` : ""}.` : resumo || undefined,
-        cor: "bg-emerald-500 ring-emerald-100" };
-    } else if (e.evento === "FATURAMENTO_ESTORNO") l = { titulo: `NF-e ${nf} estornada`, desc: "A nota deixa de contar como faturada.", cor: "bg-slate-400 ring-slate-100" };
-    else if (e.evento === "CANCELAMENTO") l = { titulo: "Pedido cancelado no SAP", cor: "bg-slate-500 ring-slate-100" };
-    if (l) linhas.push({ chave: String(e.id), quando: e.data_hora_evento, ...l });
+      ev = { titulo: `NF-e ${nf} emitida${g.length > 1 ? " (agrupada)" : ""}`,
+        desc: !est && g.length ? `${g.length > 1 ? `Agrupa as remessas ${g.slice(0, -1).join(", ")} e ${g[g.length - 1]}` : `Remessa ${g[0]}`}${resumo ? ` (${resumo})` : ""}.` : resumo || undefined,
+        cor: est ? "slateClaro" : "emerald", estornada: est };
+    } else if (e.evento === "FATURAMENTO_ESTORNO") ev = { titulo: `NF-e ${nf} estornada`, desc: "A nota deixa de contar como faturada.", cor: "slate", estorno: true };
+    else if (e.evento === "CANCELAMENTO") ev = { titulo: "Pedido cancelado no SAP", cor: "slate", estorno: true };
+    if (!ev) continue;
+    const msgs = (e.mensagens ?? []).map((m) => ({ texto: `${m.tipo ?? "I"} ${m.codigo ? `${m.codigo} ` : ""}${m.seq_item ? `(item ${m.seq_item}) ` : ""}— ${m.texto}`, tipo: m.tipo }));
+    lista.push({ chave: `sap-${e.id}`, quando: e.data_hora_evento, ordem: ordem++, origem: "SAP", ...ev, tecnico: msgs.length ? { linhas: msgs } : undefined });
   }
-  linhas.reverse();
-  const mensagens = (a?.eventos ?? []).flatMap((e) => (e.mensagens ?? []).map((m) => ({ ...m, quando: e.data_hora_evento })));
-  if (linhas.length === 0) return null;
+
+  // Envio ao SAP: o evento do portal e o arquivo entregue ao SAP viram uma linha só ("SAP + Portal").
+  const envios = p.eventos.filter((e) => e.evento === "ENVIADO");
+  for (const e of envios) {
+    const m = /^Tentativa (\d+): (.+)$/.exec(e.detalhe ?? "");
+    lista.push({ chave: `portal-${e.id}`, quando: e.criado_em, ordem: ordem++, origem: "AMBOS", cor: "blue", titulo: "Enviado ao SAP",
+      meta: e.usuario_nome ?? undefined, desc: "Arquivo do pedido entregue ao SAP.",
+      tecnico: e.detalhe ? { linhas: [{ texto: m ? `Tentativa ${m[1]} · ${m[2]}` : e.detalhe }], copiar: m?.[2] } : undefined });
+  }
+  if (!envios.length) {
+    // Pedido anterior ao histórico do portal: usa o registro do envio.
+    for (const e of p.envios.filter((x) => x.status !== "PREPARANDO")) {
+      lista.push({ chave: `envio-${e.id}`, quando: e.criado_em, ordem: ordem++, origem: "AMBOS", cor: "blue", titulo: "Enviado ao SAP",
+        meta: e.usuario_nome ?? undefined, desc: "Arquivo do pedido entregue ao SAP.",
+        tecnico: { linhas: [{ texto: `Tentativa ${e.tentativa} · ${e.arquivo}` }], copiar: e.arquivo } });
+    }
+  }
+
+  for (const e of p.eventos) {
+    if (e.evento === "ENVIADO") continue;
+    let desc = e.detalhe ?? undefined;
+    if (e.evento === "SOLICITOU_APROVACAO") {
+      const ap = p.aprovacoes.find((x) => x.versao === e.versao);
+      desc = [e.detalhe ? `Regras: ${e.detalhe}` : "", ap?.justificativa ? `“${ap.justificativa}”` : ""].filter(Boolean).join(" — ") || undefined;
+    } else if (["APROVADO", "REPROVADO"].includes(e.evento) && e.detalhe) desc = `“${e.detalhe}”`;
+    else if (["CANCELADO", "ORCAMENTO_PERDIDO"].includes(e.evento) && e.detalhe) desc = `Motivo: ${e.detalhe}`;
+    lista.push({ chave: `portal-${e.id}`, quando: e.criado_em, ordem: ordem++, origem: "PORTAL", automatico: !e.usuario_nome,
+      cor: COR_PORTAL[e.evento] ?? "slate", titulo: EVENTO_LABEL[e.evento] ?? e.evento, desc,
+      meta: [e.usuario_nome, e.versao ? `v${e.versao}` : ""].filter(Boolean).join(" · ") || undefined,
+      estorno: e.evento === "CANCELADO_SAP" });
+  }
+  return lista.sort((x, y) => ordenavel(y.quando).localeCompare(ordenavel(x.quando)) || y.ordem - x.ordem);
+}
+
+const SELO: Record<Origem | "AUTO", { texto: string; cls: string }> = {
+  SAP: { texto: "SAP", cls: "bg-sky-100 text-sky-800" },
+  PORTAL: { texto: "Portal", cls: "bg-slate-100 text-slate-600" },
+  AUTO: { texto: "Portal · automático", cls: "bg-slate-100 text-slate-600" },
+  AMBOS: { texto: "SAP + Portal", cls: "bg-violet-100 text-violet-700" },
+};
+
+export function TimelineUnificada({ p, isAdmin }: { p: PedidoCompleto; isAdmin: boolean }) {
+  const eventos = montarTimeline(p);
+  const [filtro, setFiltro] = useState<"todos" | "SAP" | "PORTAL" | "estornos">("todos");
+  const comTecnico = isAdmin ? eventos.filter((e) => e.tecnico).map((e) => e.chave) : [];
+  const [abertos, setAbertos] = useState<Set<string>>(() => new Set(eventos.filter((e) => e.origem === "AMBOS").map((e) => e.chave)));
+  const todosAbertos = comTecnico.length > 0 && comTecnico.every((c) => abertos.has(c));
+  const visiveis = eventos.filter((e) => filtro === "todos" ? true
+    : filtro === "SAP" ? e.origem !== "PORTAL"
+    : filtro === "PORTAL" ? e.origem !== "SAP"
+    : e.estorno || e.estornada);
+  const alternar = (c: string) => setAbertos((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
+  const copiar = (texto: string) => navigator.clipboard?.writeText(texto).then(() => toast.success("Nome do arquivo copiado"), () => toast.error("Não foi possível copiar"));
+
   return (
     <div>
-      <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">Timeline de eventos SAP</h4>
-      <div className="ml-2 space-y-4 border-l-2 border-slate-200 pl-2">
-        {linhas.map((l) => (
-          <div key={l.chave} className="relative pl-4">
-            <span className={`absolute -left-[1.06rem] top-1 h-2.5 w-2.5 rounded-full ring-4 ${l.cor}`} />
-            <p className="text-xs font-bold text-slate-800">{l.titulo}</p>
-            <p className="mt-0.5 text-[11px] text-slate-400">{dataHoraCurta(l.quando)}</p>
-            {l.desc && <p className="mt-1 text-xs text-slate-600">{l.desc}</p>}
-          </div>
-        ))}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Timeline &amp; Histórico</h4>
+          {comTecnico.length > 0 && (
+            <button type="button" onClick={() => setAbertos(todosAbertos ? new Set() : new Set(comTecnico))}
+              className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50">
+              {todosAbertos ? "Recolher detalhes" : "Expandir detalhes"}
+            </button>
+          )}
+        </div>
+        <div role="group" aria-label="Filtrar eventos da timeline" className="flex flex-wrap gap-1.5">
+          {([["todos", `Todos (${eventos.length})`], ["SAP", "SAP"], ["PORTAL", "Portal"], ["estornos", "Estornos"]] as const).map(([k, t]) => (
+            <button key={k} type="button" onClick={() => setFiltro(k)} aria-pressed={filtro === k}
+              className={`rounded-full px-3 py-1 text-[11px] ${filtro === k ? "bg-primary font-semibold text-white" : "bg-slate-100 font-medium text-slate-600 hover:bg-slate-200"}`}>{t}</button>
+          ))}
+        </div>
       </div>
-      {/* Mensagens técnicas do SAP (ex.: motivo do bloqueio): só o Admin vê (decisão de 2026-12-29). */}
-      {mensagens.length > 0 && usuarioDaSessaoLocal()?.perfil === "ADMIN" && (
-        <details className="mt-3 text-xs">
-          <summary className="cursor-pointer text-muted-foreground">Ver detalhes (mensagens do SAP)</summary>
-          <ul className="mt-2 space-y-1">
-            {mensagens.map((m, i) => (
-              <li key={i} className={m.tipo === "E" ? "text-rose-700" : m.tipo === "W" ? "text-amber-700" : "text-slate-600"}>
-                {m.tipo ?? "I"} {m.codigo ? `${m.codigo} ` : ""}{m.seq_item ? `(item ${m.seq_item}) ` : ""}— {m.texto}
+      {eventos.length === 0 ? <p className="text-xs text-muted-foreground">Sem eventos registrados (pedido anterior à Fase 2).</p>
+        : visiveis.length === 0 ? <p className="rounded-lg border border-dashed border-slate-200 py-6 text-center text-xs text-muted-foreground">Nenhum evento encontrado para o filtro selecionado.</p> : (
+        <ol className="ml-1.5 space-y-4 border-l-2 border-slate-200 pl-1.5">
+          {visiveis.map((e) => {
+            const selo = SELO[e.origem === "PORTAL" && e.automatico ? "AUTO" : e.origem];
+            const ponto = e.origem === "PORTAL" ? `border-2 bg-card ${PONTO[e.cor].vazado}`
+              : e.origem === "AMBOS" ? `${PONTO[e.cor].cheio} ring-2 ring-offset-2 ring-offset-card ${PONTO[e.cor].vazado.replace("border-", "ring-")}`
+              : PONTO[e.cor].cheio;
+            const aberto = abertos.has(e.chave);
+            return (
+              <li key={e.chave} className={`relative pl-4 ${e.estornada ? "opacity-60" : ""}`}>
+                <span className={`absolute -left-[0.83rem] top-1 h-2.5 w-2.5 rounded-full ${ponto}`} aria-hidden />
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                  <p className={`text-xs font-bold text-slate-800 ${e.estornada ? "line-through decoration-slate-400" : ""}`}>{e.titulo}</p>
+                  <span className="flex shrink-0 gap-1">
+                    {e.estornada && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">Estornada</span>}
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${selo.cls}`}>{selo.texto}</span>
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-400">{dataHoraCurta(e.quando)}{e.meta ? ` · ${e.meta}` : ""}</p>
+                {e.desc && <p className="mt-1 text-xs text-slate-600">{e.desc}</p>}
+                {isAdmin && e.tecnico && (
+                  <div className="mt-1.5">
+                    <button type="button" onClick={() => alternar(e.chave)} aria-expanded={aberto} className="text-[11px] font-medium text-primary-700 hover:underline">
+                      {aberto ? "▾ Detalhes técnicos" : "▸ Ver detalhes técnicos"}
+                    </button>
+                    {aberto && (
+                      <div className="mt-1 flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                        <ul className="min-w-0 space-y-0.5 break-all">
+                          {e.tecnico.linhas.map((l, i) => <li key={i} className={l.tipo === "E" ? "text-rose-700" : l.tipo === "W" ? "text-amber-700" : ""}>{l.texto}</li>)}
+                        </ul>
+                        {e.tecnico.copiar && (
+                          <button type="button" onClick={() => copiar(e.tecnico!.copiar!)} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-50">
+                            <i className="ri-file-copy-line" aria-hidden />Copiar nome
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </li>
-            ))}
-          </ul>
-        </details>
+            );
+          })}
+        </ol>
       )}
     </div>
   );

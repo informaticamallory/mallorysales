@@ -96,7 +96,8 @@ export function RevalidacaoPainel({ revalidacao }: { revalidacao: Revalidacao })
 const TIPOS_ACEITOS = ["application/pdf", "image/png", "image/jpeg"];
 
 // Anexos do cliente (opcionalmente filtrados/vinculados a um pedido). Permissão é conferida no backend.
-export function AnexosPainel({ clienteId, pedidoId, podeAnexar = true }: { clienteId: number; pedidoId?: number; podeAnexar?: boolean }) {
+// compacto: faixa única (aba Histórico & Observações do pedido) com os arquivos em etiquetas.
+export function AnexosPainel({ clienteId, pedidoId, podeAnexar = true, compacto = false }: { clienteId: number; pedidoId?: number; podeAnexar?: boolean; compacto?: boolean }) {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const chave = ["anexos", clienteId];
@@ -123,14 +124,55 @@ export function AnexosPainel({ clienteId, pedidoId, podeAnexar = true }: { clien
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const campoArquivo = (
+    <input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" className="hidden"
+      onChange={(e) => { const f = e.target.files?.[0]; if (f) enviar.mutate(f); e.currentTarget.value = ""; }} />
+  );
+  if (compacto) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-300 px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 text-xs text-slate-500">
+            <i className="ri-attachment-2 text-sm" aria-hidden />
+            <span><strong className="font-semibold text-slate-700">Anexos do {pedidoId ? "pedido" : "cliente"} ({anexos.length})</strong> · PDF, JPG ou PNG, até 10 MB</span>
+          </p>
+          {podeAnexar && (
+            <>
+              {campoArquivo}
+              <button type="button" disabled={enviar.isPending} onClick={() => input.current?.click()}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+                <i className="ri-add-line" aria-hidden />{enviar.isPending ? "Enviando..." : "Anexar arquivo"}
+              </button>
+            </>
+          )}
+        </div>
+        {error && <p className="mt-1.5 text-xs text-rose-600">{(error as Error).message}</p>}
+        {anexos.length > 0 && (
+          <ul className="mt-2 flex flex-wrap gap-1.5">
+            {anexos.map((a) => (
+              <li key={a.id} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-white py-0.5 pl-2 pr-1 text-xs"
+                title={`${tamanhoArquivo(a.tamanho)} · ${dataHoraBr(a.criado_em)}${a.usuario_nome ? ` · ${a.usuario_nome}` : ""}`}>
+                <i className={a.tipo_mime === "application/pdf" ? "ri-file-pdf-2-line text-rose-600" : "ri-image-line text-sky-600"} aria-hidden />
+                <button type="button" onClick={() => pedidosApi.baixarAnexo(a).catch((e: Error) => toast.error(e.message))} className="min-w-0 truncate font-medium text-primary-700 hover:underline">{a.nome}</button>
+                <span className="shrink-0 text-[10px] text-slate-400">{tamanhoArquivo(a.tamanho)}</span>
+                {podeAnexar && (
+                  <button type="button" aria-label={`Remover ${a.nome}`} onClick={() => remover.mutate(a)} className="h-5 w-5 shrink-0 rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600">×</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-semibold">Anexos{pedidoId ? " do pedido" : " do cliente"}</p>
         {podeAnexar && (
           <>
-            <input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) enviar.mutate(f); e.currentTarget.value = ""; }} />
+            {campoArquivo}
             <button type="button" disabled={enviar.isPending} onClick={() => input.current?.click()}
               className="flex min-h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60">
               <i className="ri-attachment-2" />{enviar.isPending ? "Enviando..." : "Anexar arquivo"}

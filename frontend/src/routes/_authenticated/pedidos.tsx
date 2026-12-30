@@ -5,10 +5,10 @@ import { apiFetch, supabase, type ApiError } from "@/integrations/supabase/clien
 import { AppLayout } from "@/components/app-layout";
 import { AnexosPainel, RegrasPainel, RevalidacaoPainel } from "@/components/pedido-paineis";
 import { aliquotaCbsIbs, aliquotaIpi, calcularImpostos, BotaoColunas, BotaoInfoImpostos, colunasDoGrid, FAIXAS, useColunasItens } from "@/components/pedido-itens-colunas";
-import { AlertaAnaliseSap, FluxoDocumentosSap, itemSap, ResumoSap, TimelineSap } from "@/components/acompanhamento-sap";
+import { AlertaAnaliseSap, FluxoDocumentosSap, itemSap, ResumoSap, TimelineUnificada } from "@/components/acompanhamento-sap";
 import { ETAPAS_ORCAMENTO, fmtMoney, fmtDate, getPedidoStatus, hojeLocal, situacaoDoPedido } from "@/lib/format";
 import {
-  dataHoraBr, EVENTO_LABEL, novaChave, pedidosApi, tamanhoArquivo,
+  dataHoraBr, novaChave, pedidosApi,
   type Avaliacao, type EmailDocumento, type FiltrosCarteira, type Ocorrencia, type Pedido, type PedidoCompleto, type Revalidacao,
 } from "@/lib/pedidos";
 import { toast } from "sonner";
@@ -854,34 +854,6 @@ function ActionButton({ title, icon, onClick, disabled = false, danger = false, 
 
 // ─── Envio por e-mail (Etapa 3) ──────────────────────────────────────────────
 
-const SITUACAO_EMAIL: Record<string, { label: string; cor: string }> = {
-  ENVIADO: { label: "Enviado", cor: "bg-emerald-100 text-emerald-800" },
-  FALHA: { label: "Falhou", cor: "bg-rose-100 text-rose-800" },
-  ENVIANDO: { label: "Enviando", cor: "bg-amber-100 text-amber-800" },
-};
-
-function EmailsLista({ emails }: { emails: EmailDocumento[] }) {
-  return (
-    <ul className="space-y-2 text-sm">
-      {emails.map((e) => {
-        const s = SITUACAO_EMAIL[e.situacao] ?? { label: e.situacao, cor: "bg-slate-100 text-slate-700" };
-        return (
-          <li key={e.id} className="rounded-md border border-slate-200 p-2">
-            <p className="flex flex-wrap items-center gap-2">
-              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${s.cor}`}>{s.label}</span>
-              <span>{dataHoraBr(e.criado_em)}</span>
-              <span className="text-muted-foreground">{e.tipo_documento === "ORCAMENTO" ? "Orçamento" : "Pedido"}{e.versao ? ` v${e.versao}` : ""}{e.usuario_nome ? ` · por ${e.usuario_nome}` : ""}</span>
-            </p>
-            <p className="mt-1 break-all text-xs">Para: {e.destinatarios.join(", ")}</p>
-            {e.arquivo_nome && <p className="text-xs text-muted-foreground">Anexo: {e.arquivo_nome}{e.arquivo_bytes ? ` (${tamanhoArquivo(e.arquivo_bytes)})` : ""}</p>}
-            {e.erro && <p className="mt-1 text-xs text-rose-700">Motivo: {e.erro}</p>}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 // Escolha dos destinatários → confirmação mostrando para quem vai → envio. O PDF é gerado no servidor a partir dos
 // dados gravados e o resultado (enviado ou falha) fica registrado no documento.
 function EmailDocumentoModal({ pedidoId, onClose, atualizar }: { pedidoId: number; onClose: () => void; atualizar: (id?: number) => void }) {
@@ -1260,7 +1232,13 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
         )}
 
         {abaAtual === "historico" && (
-          <div className="space-y-5">
+          <div className="space-y-4">
+            {!orc && (NO_SAP.includes(p.status) || (p.status === "CANCELADO" && Boolean(p.numero_sap))) && (
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+                <i className="ri-lock-line text-sm text-slate-400" aria-hidden />
+                Pedidos enviados ao SAP não podem ser editados nem excluídos, nem pelo administrador.
+              </div>
+            )}
             {(observacao || p.observacao_interna) && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {p.observacao_interna && (
@@ -1277,46 +1255,11 @@ function PedidoViewer({ pedidoId, isAdmin, onClose, onEmail, onEdit, onAbrir, on
                 )}
               </div>
             )}
-            {!orc && <TimelineSap p={p} />}
-        {p.motivo_perda && <p className="text-sm text-muted-foreground">Motivo do encerramento: {p.motivo_perda}</p>}
-
-        {p.aprovacoes.length > 0 && (
-          <Secao titulo="Aprovações">
-            <ul className="space-y-2 text-sm">
-              {p.aprovacoes.map((a) => (
-                <li key={a.id} className="rounded-md border border-slate-200 p-2">
-                  <p><b>{({ PENDENTE: "Pendente", APROVADO: "Aprovado", REPROVADO: "Reprovado", SUBSTITUIDO: "Substituída por nova versão" } as const)[a.status]}</b> · versão {a.versao}</p>
-                  <p className="text-xs text-muted-foreground">Solicitada por {a.solicitado_por_nome} em {dataHoraBr(a.solicitado_em)}{a.justificativa ? ` — "${a.justificativa}"` : ""}</p>
-                  {a.decidido_em && <p className="text-xs text-muted-foreground">Decidida por {a.decidido_por_nome} em {dataHoraBr(a.decidido_em)}{a.motivo ? ` — "${a.motivo}"` : ""}</p>}
-                  {a.regras && a.regras.length > 0 && <p className="text-xs">Regras: {a.regras.map((r) => r.titulo).join("; ")}</p>}
-                </li>
-              ))}
-            </ul>
-          </Secao>
-        )}
-
-        {(p.emails ?? []).length > 0 && (
-          <Secao titulo="Envios por e-mail">
-            <EmailsLista emails={p.emails ?? []} />
-          </Secao>
-        )}
-
-        {p.cliente_id && <AnexosPainel clienteId={p.cliente_id} pedidoId={p.id} />}
-
-        <Secao titulo="Histórico no portal">
-          {p.eventos.length === 0 ? <p className="text-sm text-muted-foreground">Sem eventos registrados (pedido anterior à Fase 2).</p> : (
-            <ol className="space-y-1 text-sm">
-              {p.eventos.map((e) => (
-                <li key={e.id} className="border-l-2 border-slate-200 pl-3">
-                  <span className="font-medium">{EVENTO_LABEL[e.evento] ?? e.evento}</span>
-                  <span className="text-muted-foreground"> · {dataHoraBr(e.criado_em)}{e.usuario_nome ? ` · ${e.usuario_nome}` : " · automático"}{e.versao ? ` · v${e.versao}` : ""}</span>
-                  {e.detalhe && <span className="block text-xs text-muted-foreground">{e.detalhe}</span>}
-                </li>
-              ))}
-            </ol>
-          )}
-        </Secao>
-        {isAdmin && <p className="text-xs text-muted-foreground">Pedidos já enviados ao SAP não podem ser editados nem excluídos, nem pelo administrador.</p>}
+            {p.cliente_id && <AnexosPainel compacto clienteId={p.cliente_id} pedidoId={p.id} />}
+            {p.motivo_perda && !p.eventos.some((e) => ["CANCELADO", "ORCAMENTO_PERDIDO"].includes(e.evento)) && (
+              <p className="text-xs text-muted-foreground">Motivo do encerramento: {p.motivo_perda}</p>
+            )}
+            <div className="pt-1"><TimelineUnificada p={p} isAdmin={isAdmin} /></div>
           </div>
         )}
       </div>
@@ -1371,10 +1314,6 @@ function BotaoMini({ children, onClick, icone, primario = false, disabled = fals
       <i className={`${icone} ${primario ? "" : "text-slate-500"}`} aria-hidden />{children}
     </button>
   );
-}
-
-function Secao({ titulo, children }: { titulo: string; children: React.ReactNode }) {
-  return <section className="space-y-2"><p className="text-sm font-semibold">{titulo}</p>{children}</section>;
 }
 
 function Botao({ children, onClick, icone, primario = false, disabled = false }: { children: React.ReactNode; onClick: () => void; icone: string; primario?: boolean; disabled?: boolean }) {
